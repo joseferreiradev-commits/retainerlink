@@ -1,0 +1,2 @@
+# Deny direct access to PDF files
+deny from all

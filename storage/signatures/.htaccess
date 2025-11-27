@@ -1,0 +1,2 @@
+# Deny direct access to signature images
+deny from all

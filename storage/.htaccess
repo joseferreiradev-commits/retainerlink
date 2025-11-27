@@ -1,0 +1,10 @@
+# Allow PDFs, images, and other safe files
+<FilesMatch "\.(pdf|png|jpg|jpeg|gif|webp)$">
+    Allow from all
+</FilesMatch>
+
+# Deny access to all other files
+deny from all
+
+# Disable PHP execution in storage
+AddType text/plain .php .phtml .php3 .php4 .php5 .php6 .phps .phar

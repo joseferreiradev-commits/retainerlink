@@ -1,0 +1,43 @@
+# EXACT LOCATION: Where Your Stripe Account ID Is
+
+## The Absolute Shortest Path
+
+**Just go here:** https://dashboard.stripe.com/settings/account
+
+You will land on a page that says "Account settings"
+
+**Look for the section that says "Business details" or "Account information"**
+
+In that section, you'll see:
+- Account ID
+- Your email
+- Business name
+- etc.
+
+**Copy the Account ID** - it starts with `acct_`
+
+## Done!
+
+That's all you need. You can ignore all the "Applications" stuff.
+
+## Paste It Here
+
+Edit `/config/database.php` and replace this:
+
+```php
+define('STRIPE_CONNECT_CLIENT_ID', 'ca_test_YOUR_CLIENT_ID_HERE');
+```
+
+With your Account ID:
+
+```php
+define('STRIPE_CONNECT_CLIENT_ID', 'acct_1SXFC9RZIlvPyBdx');
+```
+
+(Use your actual Account ID, not this example)
+
+## Test It
+
+Go to http://localhost/retainerlink/connect-stripe.php and use the manual connection form.
+
+That's it!

@@ -1,0 +1,67 @@
+# QUICK REFERENCE: Stripe Fee Calculation
+
+## The Question You Asked
+> "Does Stripe have an API endpoint to get the exact fee amount instead of us calculating it?"
+
+## The Answer
+**No.** Stripe has no fee calculation API. Neither does PayPal, Square, or any processor.
+
+## Why
+Fees are published & guaranteed. No API needed.
+
+## The Formula
+```php
+Fee = (Amount × 0.029) + 0.30
+```
+
+## Example: $5,000 Charge
+```
+Base Amount:     $5,000.00
+Stripe Fee:      $  145.30  ← (5000 × 0.029) + 0.30
+─────────────────────────────
+Total Charge:    $5,145.30
+```
+
+## How We Verify It's Right
+1. Calculate the fee using the formula above
+2. Stripe charges that exact amount
+3. Stripe Dashboard shows matching fee
+4. Perfect match = correct
+
+## The Implementation
+
+### One Centralized File
+`/includes/stripe_fee_calculator.php` - All fee logic in one place
+
+### Attorney Sees (on pay.php)
+```
+Retainer to Expert:      $5,000.00
+Stripe Processing Fee:     $145.30
+─────────────────────────
+Total Card Charge:       $5,145.30
+```
+
+### If Stripe Ever Changes Rates
+Update 2 lines:
+```php
+const STRIPE_PERCENTAGE = 0.029;  // Change this
+const STRIPE_FIXED_FEE = 30;      // Or this
+```
+Done. Everything updates everywhere.
+
+## Verification
+- **Last verified:** 2024-11-17
+- **Source:** https://stripe.com/pricing
+- **Applies to:** All US card transactions
+- **Status:** Published & guaranteed by Stripe
+
+## What You Have Now
+✅ Transparent fee display  
+✅ Attorney knows total before payment  
+✅ Centralized calculator  
+✅ Fully documented  
+✅ Easy to update if needed  
+
+---
+
+**Bottom line:** We use Stripe's published, guaranteed formula the exact same way every company using Stripe does. It's the industry standard, not reinventing the wheel.

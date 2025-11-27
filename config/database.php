@@ -1,0 +1,124 @@
+<?php
+/**
+ * RetainerLink Configuration
+ * Database and Application Settings
+ */
+
+// ============================================
+// Environment (development/production)
+// ============================================
+define('APP_ENV', 'development'); // Set to 'production' on live server
+define('APP_DEBUG', APP_ENV === 'development');
+
+// ============================================
+// Application Settings
+// ============================================
+define('APP_NAME', 'RetainerLink');
+define('APP_URL', 'http://localhost/retainerlink'); // Change for production
+define('APP_TIMEZONE', 'America/New_York');
+
+// ============================================
+// Database Configuration
+// ============================================
+define('DB_HOST', 'localhost');
+define('DB_NAME', 'retainerlink');
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_CHARSET', 'utf8mb4');
+
+// ============================================
+// Stripe Configuration
+// ============================================
+// Load from .env file or use fallback values
+// Get these from https://dashboard.stripe.com/apikeys
+define('STRIPE_PUBLIC_KEY', getenv('STRIPE_PUBLIC_KEY') ?: 'pk_test_');
+define('STRIPE_SECRET_KEY', getenv('STRIPE_SECRET_KEY') ?: 'sk_test_');
+define('STRIPE_ACCOUNT_ID', getenv('STRIPE_ACCOUNT_ID') ?: 'acct_');
+
+// Stripe Price ID for Pro membership ($29/month)
+define('STRIPE_PRO_PRICE_ID', getenv('STRIPE_PRO_PRICE_ID') ?: 'price_');
+
+// Stripe Connect OAuth
+// Get from https://dashboard.stripe.com/settings/connect/onboarding_options
+// Location: Settings → Connect → Onboarding Options → Client ID
+define('STRIPE_CONNECT_CLIENT_ID', getenv('STRIPE_CONNECT_CLIENT_ID') ?: 'ca_');
+define('STRIPE_CONNECT_REDIRECT_URI', APP_URL . '/connect-stripe.php');
+
+// ============================================
+// Pricing Tiers & Fees (Marketplace Mode)
+// ============================================
+// Note: Attorney is charged Stripe fee (2.9% + $0.30)
+// Expert receives full retainer amount minus platform fee
+define('FREE_TIER_RETAINER_LIMIT', 1);     // One retainer lifetime (then must upgrade)
+define('FREE_TIER_PLATFORM_FEE_PERCENT', 0.01);    // 1% RetainerLink fee (nudges to Pro)
+define('PRO_TIER_PLATFORM_FEE_PERCENT', 0.00);     // 0% for Pro members (Stripe fee only)
+define('PRO_TIER_PRICE_CENTS', 2900);      // $29/month in cents
+
+// ============================================
+// File Upload Configuration
+// ============================================
+define('MAX_UPLOAD_SIZE', 10 * 1024 * 1024); // 10 MB
+define('ALLOWED_FILE_TYPES', ['pdf']);
+define('STORAGE_PATH', __DIR__ . '/../storage/');
+define('LOGS_PATH', __DIR__ . '/../logs/');
+
+// ============================================
+// Session Configuration
+// ============================================
+ini_set('session.name', 'retainerlink_session');
+ini_set('session.cookie_httponly', '1');
+ini_set('session.cookie_samesite', 'Lax');
+session_start();
+
+// ============================================
+// Error Handling
+// ============================================
+if (APP_DEBUG) {
+    error_reporting(E_ALL);
+    ini_set('display_errors', 1);
+} else {
+    error_reporting(E_ALL & ~E_DEPRECATED & ~E_STRICT);
+    ini_set('display_errors', 0);
+    ini_set('log_errors', 1);
+}
+
+// ============================================
+// Database Connection (PDO)
+// ============================================
+try {
+    $pdo = new PDO(
+        'mysql:host=' . DB_HOST . ';dbname=' . DB_NAME . ';charset=' . DB_CHARSET,
+        DB_USER,
+        DB_PASS,
+        [
+            PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION,
+            PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC,
+            PDO::ATTR_EMULATE_PREPARES => false,
+        ]
+    );
+} catch (PDOException $e) {
+    error_log('Database connection failed: ' . $e->getMessage());
+    if (APP_DEBUG) {
+        die('Database connection failed: ' . $e->getMessage());
+    } else {
+        die('A database error occurred. Please try again later.');
+    }
+}
+
+// Set timezone
+date_default_timezone_set(APP_TIMEZONE);
+
+// Ensure storage directories exist
+$storageDirs = [
+    STORAGE_PATH . 'pdfs/unsigned/',
+    STORAGE_PATH . 'pdfs/signed/',
+    STORAGE_PATH . 'signatures/',
+    LOGS_PATH
+];
+
+foreach ($storageDirs as $dir) {
+    if (!is_dir($dir)) {
+        mkdir($dir, 0755, true);
+    }
+}
+?>

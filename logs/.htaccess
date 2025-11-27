@@ -1,0 +1,2 @@
+# Deny direct access to log files
+deny from all

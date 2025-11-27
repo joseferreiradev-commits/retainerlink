@@ -1,0 +1,7 @@
+RewriteEngine On
+
+# Only force HTTPS on production (not localhost)
+RewriteCond %{HTTPS} =on
+RewriteCond %{HTTP_HOST} ^localhost [OR]
+RewriteCond %{HTTP_HOST} ^127.0.0.1
+RewriteRule ^(.*)$ http://%{HTTP_HOST}/$1 [R=301,L]

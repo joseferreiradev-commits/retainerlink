@@ -1,0 +1,76 @@
+# Configuration files (never commit)
+public_html/config/database.php
+
+# Sensitive data
+.env
+.env.local
+.env.production
+
+# System files
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*~
+.idea/
+.vscode/
+*.sublime-project
+*.sublime-workspace
+
+# Logs and databases
+public_html/logs/*.log
+*.sql
+*.sqlite
+*.sqlite3
+
+# Dependencies (not tracked - manually download)
+libs/fpdf/
+libs/stripe-php/
+
+# Backups
+*.backup
+*.bak
+*.old
+
+# Temporary files
+tmp/
+temp/
+*.tmp
+
+# Node modules (if added later)
+node_modules/
+package-lock.json
+
+# Composer (if added later)
+vendor/
+composer.lock
+
+# IDE
+.vscode/settings.json
+.idea/workspace.xml
+*.sublime-project
+
+# OS
+.DS_Store
+.DS_Store?
+._*
+.Spotlight-V100
+.Trashes
+ehthumbs.db
+desktop.ini
+
+# Test files
+test_*.php
+*_test.php
+tests/coverage/
+
+# Cache
+*.cache
+.cache/
+
+# Exclude PDF and PNG files from storage directory
+storage/**/*.pdf
+storage/**/*.png
+
+# Keep .gitkeep files to maintain directory structure
+!storage/**/.gitkeep

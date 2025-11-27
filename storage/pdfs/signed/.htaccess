@@ -1,0 +1,2 @@
+# Deny direct access to signed PDFs
+deny from all

@@ -1,0 +1,27 @@
+═══════════════════════════════════════════════════════════════════════════════
+STRIPE OAUTH CLIENT ID - CORRECT LOCATION (FOUND AFTER 2 HOURS OF SEARCHING)
+═══════════════════════════════════════════════════════════════════════════════
+
+✅ CORRECT LOCATION:
+   https://dashboard.stripe.com/settings/connect/onboarding_options
+   
+   Settings → Connect → Onboarding Options → Client ID
+
+📋 What You're Looking For:
+   - Format: ca_test_XXXXXXX (starts with ca_test_)
+   - It's on the Onboarding Options page
+   - Not in "Applications" section
+   - Not in "API Keys" section
+
+🔧 How to Use It:
+   1. Copy the Client ID
+   2. Open /config/database.php
+   3. Replace the value of STRIPE_CONNECT_CLIENT_ID
+   4. Make sure it starts with ca_test_ (not acct_)
+
+❌ WRONG LOCATIONS (Don't waste time here):
+   - Settings → Applications (this section doesn't exist in newer Stripe)
+   - Settings → API Keys (not here, Client ID ≠ API Key)
+   - Settings → Account → Account ID (this is acct_..., NOT Client ID)
+
+═══════════════════════════════════════════════════════════════════════════════

@@ -5,6 +5,41 @@
  */
 
 // ============================================
+// Load Environment Variables from .env file
+// ============================================
+function loadEnv($filePath = __DIR__ . '/../.env') {
+    if (!file_exists($filePath)) {
+        return;
+    }
+    
+    $lines = file($filePath, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    foreach ($lines as $line) {
+        // Skip comments
+        if (strpos(trim($line), '#') === 0) {
+            continue;
+        }
+        
+        // Parse KEY=VALUE
+        if (strpos($line, '=') !== false) {
+            list($key, $value) = explode('=', $line, 2);
+            $key = trim($key);
+            $value = trim($value);
+            
+            // Remove quotes if present
+            if (preg_match('/^"(.*)"$/', $value, $matches)) {
+                $value = $matches[1];
+            } elseif (preg_match('/^\'(.*)\'$/', $value, $matches)) {
+                $value = $matches[1];
+            }
+            
+            putenv("$key=$value");
+        }
+    }
+}
+
+loadEnv();
+
+// ============================================
 // Environment (development/production)
 // ============================================
 define('APP_ENV', 'development'); // Set to 'production' on live server
@@ -29,19 +64,30 @@ define('DB_CHARSET', 'utf8mb4');
 // ============================================
 // Stripe Configuration
 // ============================================
-// Load from .env file or use fallback values
+// Load from .env file - REQUIRED for payment processing
 // Get these from https://dashboard.stripe.com/apikeys
-define('STRIPE_PUBLIC_KEY', getenv('STRIPE_PUBLIC_KEY') ?: 'pk_test_');
-define('STRIPE_SECRET_KEY', getenv('STRIPE_SECRET_KEY') ?: 'sk_test_');
-define('STRIPE_ACCOUNT_ID', getenv('STRIPE_ACCOUNT_ID') ?: 'acct_');
+$stripePublicKey = getenv('STRIPE_PUBLIC_KEY');
+$stripeSecretKey = getenv('STRIPE_SECRET_KEY');
+$stripeAccountId = getenv('STRIPE_ACCOUNT_ID');
+$stripePriceId = getenv('STRIPE_PRO_PRICE_ID');
+$stripeConnectClientId = getenv('STRIPE_CONNECT_CLIENT_ID');
 
-// Stripe Price ID for Pro membership ($29/month)
-define('STRIPE_PRO_PRICE_ID', getenv('STRIPE_PRO_PRICE_ID') ?: 'price_');
+// Validate that required keys are set
+if (!$stripePublicKey || !$stripeSecretKey) {
+    error_log('ERROR: Stripe API keys not configured in .env file');
+    if (APP_DEBUG) {
+        die('ERROR: Stripe API keys not configured. Please create .env file with STRIPE_PUBLIC_KEY and STRIPE_SECRET_KEY');
+    }
+}
+
+define('STRIPE_PUBLIC_KEY', $stripePublicKey);
+define('STRIPE_SECRET_KEY', $stripeSecretKey);
+define('STRIPE_ACCOUNT_ID', $stripeAccountId ?: '');
+define('STRIPE_PRO_PRICE_ID', $stripePriceId ?: '');
 
 // Stripe Connect OAuth
 // Get from https://dashboard.stripe.com/settings/connect/onboarding_options
-// Location: Settings → Connect → Onboarding Options → Client ID
-define('STRIPE_CONNECT_CLIENT_ID', getenv('STRIPE_CONNECT_CLIENT_ID') ?: 'ca_');
+define('STRIPE_CONNECT_CLIENT_ID', $stripeConnectClientId ?: '');
 define('STRIPE_CONNECT_REDIRECT_URI', APP_URL . '/connect-stripe.php');
 
 // ============================================

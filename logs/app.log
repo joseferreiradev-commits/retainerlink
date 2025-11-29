@@ -1,0 +1,11 @@
+[2025-11-28 18:47:06] [ERROR] [Array] PDF path not set in database | Context: "pdf"
+[2025-11-28 18:47:14] [ERROR] [Array] PDF path not set in database | Context: "pdf"
+[2025-11-28 19:01:32] [INFO] [Array] Stripe Connect account verified: pending_review | Context: "stripe"
+[2025-11-28 19:01:32] [INFO] [Array] Stripe Connect account verified after OAuth | Context: "stripe"
+[2025-11-28 19:45:24] [ERROR] [Array] PDF path not set in database | Context: "pdf"
+[2025-11-28 19:46:30] [ERROR] [Array] PDF path not set in database | Context: "pdf"
+[2025-11-28 19:46:47] [ERROR] [Array] PDF path not set in database | Context: "pdf"
+[2025-11-28 20:04:20] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-28 20:05:21] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-28 20:08:48] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-28 20:08:51] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}

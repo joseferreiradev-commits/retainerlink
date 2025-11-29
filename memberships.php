@@ -11,7 +11,11 @@ require_once 'includes/utils.php';
 requireLogin();
 $user = getCurrentUser($pdo);
 
-// Get membership info
+// Verify Pro status with Stripe (sync database if needed)
+isProWithStripeVerification($pdo, $user);
+$user = getCurrentUser($pdo); // Refresh user data after verification
+
+// Get membership info (refresh after verification)
 $stmt = $pdo->prepare('SELECT * FROM memberships WHERE user_id = ?');
 $stmt->execute([$user['id']]);
 $membership = $stmt->fetch();
@@ -40,6 +44,59 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['upgrade'])) {
             
             header('Location: checkout.php');
             exit;
+        }
+    }
+}
+
+// Handle downgrade
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['downgrade'])) {
+    if (!verifyCSRFToken($_POST['csrf_token'] ?? '')) {
+        $error = 'Security token expired.';
+    } else {
+        if ($user['membership_tier'] !== 'pro') {
+            $error = 'You are not currently a Pro member.';
+        } else {
+            // Cancel subscription on Stripe
+            \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
+            
+            try {
+                // Get subscription ID from database
+                $stmt = $pdo->prepare('SELECT stripe_subscription_id FROM memberships WHERE user_id = ?');
+                $stmt->execute([$user['id']]);
+                $membershipRecord = $stmt->fetch();
+                
+                if ($membershipRecord && !empty($membershipRecord['stripe_subscription_id'])) {
+                    // Cancel subscription on Stripe
+                    \Stripe\Subscription::retrieve($membershipRecord['stripe_subscription_id'])->cancel();
+                    
+                    // Update database
+                    $downgradeStmt = $pdo->prepare('
+                        UPDATE users SET membership_tier = ? WHERE id = ?
+                    ');
+                    $downgradeStmt->execute(['free', $user['id']]);
+                    
+                    $membershipStmt = $pdo->prepare('
+                        UPDATE memberships SET tier = ?, status = ?, stripe_subscription_id = NULL, cancelled_at = NOW() WHERE user_id = ?
+                    ');
+                    $membershipStmt->execute(['free', 'cancelled', $user['id']]);
+                    
+                    // Log action
+                    logAudit($pdo, $user['id'], 'PRO_DOWNGRADED', 'memberships', $user['id']);
+                    
+                    $success = 'You have been downgraded to the Free plan. Your Pro membership is now cancelled.';
+                    
+                    // Refresh user data
+                    $user = getCurrentUser($pdo);
+                    $stmt = $pdo->prepare('SELECT * FROM memberships WHERE user_id = ?');
+                    $stmt->execute([$user['id']]);
+                    $membership = $stmt->fetch();
+                } else {
+                    $error = 'No active subscription found to cancel.';
+                }
+            } catch (\Stripe\Exception\ApiErrorException $e) {
+                $error = 'Failed to cancel subscription: ' . $e->getMessage();
+                logError('Stripe downgrade error', ['user_id' => $user['id'], 'error' => $e->getMessage()]);
+            }
         }
     }
 }
@@ -140,7 +197,7 @@ $csrfToken = generateCSRFToken();
                         <svg class="w-5 h-5 text-green-500" fill="currentColor" viewBox="0 0 20 20">
                             <path fill-rule="evenodd" d="M16.707 5.293a1 1 0 010 1.414l-8 8a1 1 0 01-1.414 0l-4-4a1 1 0 011.414-1.414L8 12.586l7.293-7.293a1 1 0 011.414 0z" clip-rule="evenodd"/>
                         </svg>
-                        <span>1 Retainer Link</span>
+                        <span>1 Retainer Link (Lifetime Limit)</span>
                     </li>
                     <li class="flex items-center gap-3">
                         <svg class="w-5 h-5 text-green-500" fill="currentColor" viewBox="0 0 20 20">
@@ -161,9 +218,13 @@ $csrfToken = generateCSRFToken();
                         Current Plan
                     </button>
                 <?php else: ?>
-                    <button class="w-full py-3 px-6 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-all">
-                        Downgrade
-                    </button>
+                    <form method="POST" onsubmit="return confirm('Are you sure you want to cancel your Pro membership? You will be downgraded to the Free plan.');" class="w-full">
+                        <input type="hidden" name="csrf_token" value="<?php echo $csrfToken; ?>">
+                        <input type="hidden" name="downgrade" value="1">
+                        <button type="submit" class="w-full py-3 px-6 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-all">
+                            Downgrade to Free
+                        </button>
+                    </form>
                 <?php endif; ?>
             </div>
 

@@ -168,6 +168,41 @@ if (!$isPremiumUser && $templateType === 'uploaded') {
 ### Rule 5: Signature Pages Are NOT Standalone Documents
 Custom PDF signature pages must show reference that it's merged with original document above.
 
+### Rule 6: Database Migrations - Check First, Then Create Only If New
+**CRITICAL**: Before making ANY database structural changes:
+
+1. ✅ **FIRST: Check `db/init.sql`** to see if the table/column already exists
+2. ✅ **SECOND: Check conversation memory/context** to see if it was already created
+3. ✅ **ONLY IF NEW**: Create schema change in `db/migration_YYYY_MM_DD_description.sql` file
+4. ✅ **ONLY IF NEW: Update `db/init.sql`** to include the new/modified table definitions (source of truth for fresh installs)
+5. ✅ **Provide exact SQL commands in chat** for user to run immediately
+6. ✅ Wait for user confirmation before considering task complete
+
+**Why This Pattern**:
+- `db/init.sql` = source of truth for fresh installs
+- Migration files = incremental changes for existing databases
+- Chat commands = immediate execution verification
+- Prevents creating redundant tables/migrations
+
+**Non-Negotiable Rule**: ALWAYS check init.sql BEFORE making changes. If table exists, do NOT create migration file or provide SQL commands. If discovered after implementation, remove the redundant migration file immediately.
+
+**Example - Table Already Exists**:
+```
+✅ Check init.sql: "password_resets table found at line 127"
+✅ Result: Do NOT create migration file, do NOT provide SQL commands
+✅ Action: Use existing table in code
+```
+
+**Example - Table Is New**:
+```
+✅ Check init.sql: "password_resets table NOT found"
+✅ Create: db/migration_2025_11_28_add_password_reset.sql
+✅ Update: db/init.sql with new table definition
+✅ Provide: SQL commands in chat for immediate execution
+```
+
+**Critical Rule**: If init.sql is not updated, the task is INCOMPLETE.
+
 ---
 
 ## 📁 Directory Structure & Key Files
@@ -327,6 +362,58 @@ You understand this codebase when you can:
 - **Alerts**: Alert on payment failures, fee calculation anomalies, failed PDF generation
 - **Metrics**: Track: conversion rate (created → paid), average retainer amount, fee revenue
 - **Audit Trail**: Store who created, modified, signed each retainer with timestamps
+
+### Rule 7: Implementation Without Explanation
+**WHEN**: User asks to "implement the selected block" or "implement code from the checklist"
+**DO**: Write the code directly without any explanation of steps
+**DON'T**: Describe what you're doing, explain the process, or provide commentary
+**MARK**: Use manage_todo_list to track completion without verbose output
+**UPDATE**: After implementation, mark the corresponding section as ✅ COMPLETE in the relevant checklist file (e.g., PRE_LAUNCH_CHECKLIST.md).
+
+This rule accelerates development by reducing unnecessary explanations when user intent is clear.
+
+### Rule 8: Use Centralized Logging & Email Classes
+**WHEN**: Code requires logging or sending emails (user request or implementation block includes these)
+**DO**: Use the centralized classes:
+- **Logger class** (`includes/Logger.php`): For all logging with methods like:
+  - `$logger->error($message, $context, Logger::CATEGORY_PAYMENT)`
+  - `$logger->info($message, $context, Logger::CATEGORY_EMAIL)`
+  - `$logger->logPaymentError()`, `$logger->logEmailError()`, etc.
+- **EmailService class** (`includes/EmailService.php`): For all emails with methods like:
+  - `$emailService->sendPaymentReceipt($email, $name, $data)`
+  - `$emailService->sendPasswordReset($email, $name, $resetLink)`
+  - `$emailService->send($email, $name, $subject, $htmlContent)`
+
+**DON'T**: Use raw `mail()` calls or `error_log()` functions directly. Always use the centralized classes.
+
+**Why**: Centralization provides logging, retry logic, error handling, templating, and SendGrid integration in one place.
+
+**Implementation Pattern**:
+```php
+require_once 'includes/Logger.php';
+require_once 'includes/EmailService.php';
+
+$logger = new Logger();
+$emailService = new EmailService($logger, getenv('SENDGRID_API_KEY'));
+
+// Logging
+$logger->error('Payment failed', ['retainer_id' => 123], Logger::CATEGORY_PAYMENT);
+
+// Email
+$emailService->sendPaymentReceipt('attorney@example.com', 'John Doe', [
+    'link_id' => 'ABC123',
+    'case_name' => 'Smith v Jones',
+    'amount_formatted' => '$5,000.00',
+    'transaction_id' => 'pi_123456'
+]);
+```
+
+### Documentation Guidelines
+- **Never** auto-generate completion reports, technical references, or implementation guides unless explicitly requested
+- **Never** create summary markdown files after code changes
+- **Only** update existing documentation files (copilot-instructions.md, etc.) when patterns change
+- **Focus** on code implementation over documentation commentary
+- **Communicate** changes directly via inline code comments (not external docs)
 
 ### Collaboration Patterns
 - **Pull Requests**: Include ticket number; describe fee/security impact if changed

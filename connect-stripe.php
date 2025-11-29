@@ -7,9 +7,17 @@
 require_once 'config/database.php';
 require_once 'includes/auth.php';
 require_once 'includes/utils.php';
+require_once 'includes/Logger.php';
+require_once 'includes/StripeConnectVerifier.php';
+require_once 'libs/stripe-php/init.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
+$logger = new Logger($pdo);
+
+// Check membership tier
+\Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
+$isPremiumUser = isProWithStripeVerification($pdo, $user['id']);
 
 $error = '';
 $success = '';
@@ -26,22 +34,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['manual_connect'])) {
         } elseif (!preg_match('/^acct_[a-zA-Z0-9]{15,}$/', $stripeConnectId)) {
             $error = 'Invalid Stripe Connect ID format. Must start with "acct_"';
         } else {
-            // Update user with Stripe Connect account
-            $stmt = $pdo->prepare('
-                UPDATE users 
-                SET stripe_connect_id = ?, stripe_connect_status = ?
-                WHERE id = ?
-            ');
-            $stmt->execute([$stripeConnectId, 'active', $user['id']]);
+            // Verify account status
+            $verifier = new StripeConnectVerifier($logger);
+            $verifyResult = $verifier->verifyAccount($stripeConnectId);
+            
+            if ($verifyResult['success']) {
+                // Store verification result
+                $stmt = $pdo->prepare('
+                    UPDATE users 
+                    SET stripe_connect_id = ?, stripe_connect_status = ?, stripe_verification_checked = NOW()
+                    WHERE id = ?
+                ');
+                $stmt->execute([$stripeConnectId, $verifyResult['status'], $user['id']]);
 
-            $_SESSION['success'] = 'Stripe account connected successfully! You can now receive payments.';
-            logAudit($pdo, $user['id'], 'STRIPE_CONNECT_LINKED', 'users', $user['id'], [
-                'stripe_connect_id' => $stripeConnectId,
-                'method' => 'manual_test'
-            ]);
+                $_SESSION['stripe_status'] = $verifyResult['status'];
+                $_SESSION['stripe_verification'] = $verifyResult;
+                
+                $logger->info(
+                    'Stripe Connect account verified after manual connection',
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_connect_id' => $stripeConnectId, 'status' => $verifyResult['status']]
+                );
 
-            header('Location: dashboard.php');
-            exit;
+                logAudit($pdo, $user['id'], 'STRIPE_CONNECT_LINKED', 'users', $user['id'], [
+                    'stripe_connect_id' => $stripeConnectId,
+                    'method' => 'manual_test',
+                    'verification_status' => $verifyResult['status']
+                ]);
+
+                header('Location: connect-stripe.php?status_view=1');
+                exit;
+            } else {
+                $error = 'Could not verify Stripe account: ' . $verifyResult['message'];
+                $logger->error(
+                    'Stripe Connect verification failed during manual connection',
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_connect_id' => $stripeConnectId, 'error' => $verifyResult['error'] ?? '']
+                );
+            }
         }
     }
 }
@@ -51,7 +81,6 @@ if (isset($_GET['code']) && isset($_GET['state'])) {
     if (!verifyCSRFToken($_GET['state'])) {
         $error = 'Invalid security token. Please try again.';
     } else {
-        require_once 'libs/stripe-php/init.php';
         \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
 
         try {
@@ -62,25 +91,42 @@ if (isset($_GET['code']) && isset($_GET['state'])) {
             ]);
 
             if ($response && isset($response->stripe_user_id)) {
-                // Update user with Stripe Connect account
+                // Verify account status after OAuth
+                $verifier = new StripeConnectVerifier($logger);
+                $verifyResult = $verifier->verifyAccount($response->stripe_user_id);
+                
+                // Update user with Stripe Connect account and status
                 $stmt = $pdo->prepare('
                     UPDATE users 
-                    SET stripe_connect_id = ?, stripe_connect_status = ?
+                    SET stripe_connect_id = ?, stripe_connect_status = ?, stripe_verification_checked = NOW()
                     WHERE id = ?
                 ');
-                $stmt->execute([$response->stripe_user_id, 'active', $user['id']]);
+                $stmt->execute([$response->stripe_user_id, $verifyResult['status'], $user['id']]);
 
-                $_SESSION['success'] = 'Stripe account connected successfully! You can now receive payments.';
+                $_SESSION['stripe_status'] = $verifyResult['status'];
+                $_SESSION['stripe_verification'] = $verifyResult;
+                
+                $logger->info(
+                    'Stripe Connect account verified after OAuth',
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_connect_id' => $response->stripe_user_id, 'status' => $verifyResult['status']]
+                );
+
                 logAudit($pdo, $user['id'], 'STRIPE_CONNECT_LINKED', 'users', $user['id'], [
-                    'stripe_connect_id' => $response->stripe_user_id
+                    'stripe_connect_id' => $response->stripe_user_id,
+                    'verification_status' => $verifyResult['status']
                 ]);
 
-                header('Location: dashboard.php');
+                header('Location: connect-stripe.php?status_view=1');
                 exit;
             }
         } catch (\Stripe\Exception\OAuthErrorException $e) {
             $error = 'Failed to connect Stripe account: ' . htmlspecialchars($e->getMessage());
-            logError('Stripe Connect OAuth error', ['user_id' => $user['id'], 'error' => $e->getMessage()]);
+            $logger->error(
+                'Stripe Connect OAuth error',
+                Logger::CATEGORY_STRIPE,
+                ['user_id' => $user['id'], 'error' => $e->getMessage()]
+            );
         }
     }
 }
@@ -107,6 +153,9 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['disconnect'])) {
 
 $csrfToken = generateCSRFToken();
 $isConnected = !empty($user['stripe_connect_id']);
+$stripeVerification = $_SESSION['stripe_verification'] ?? null;
+$stripeStatus = $_SESSION['stripe_status'] ?? $user['stripe_connect_status'] ?? null;
+$showStatusView = isset($_GET['status_view']) && $_GET['status_view'] === '1';
 
 // Generate Stripe Connect button URL
 $stripeConnectUrl = '';
@@ -136,16 +185,38 @@ if (STRIPE_CONNECT_CLIENT_ID !== 'ca_test_YOUR_CLIENT_ID_HERE' && strpos(STRIPE_
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Stripe Payout Account - RetainerLink</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background: #f5f5f7;
+        }
+        .nav-link.active {
+            color: #667eea;
+            border-bottom: 2px solid #667eea;
+        }
+    </style>
 </head>
 <body class="bg-gray-50">
     <!-- Navigation -->
     <nav class="bg-white shadow-sm border-b border-gray-200">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex justify-between items-center h-16">
-                <h1 class="text-2xl font-light">RetainerLink</h1>
+                <div class="flex items-center">
+                    <h1 class="text-2xl font-light">RetainerLink</h1>
+                </div>
                 <div class="flex items-center gap-6">
-                    <a href="dashboard.php" class="text-gray-600 hover:text-gray-900 font-medium">Back to Dashboard</a>
-                    <a href="logout.php" class="text-gray-600 hover:text-gray-900">Sign Out</a>
+                    <a href="dashboard.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Dashboard</a>
+                    <a href="earnings.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Transactions</a>
+                    <a href="connect-stripe.php" class="nav-link active text-gray-700 hover:text-gray-900 font-medium pb-4">Payouts</a>
+                    <a href="memberships.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4 <?php echo !$isPremiumUser ? 'bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full' : ''; ?>">
+                        <?php echo !$isPremiumUser ? 'Upgrade' : 'Pro'; ?>
+                    </a>
+                    <div class="flex items-center gap-3 border-l border-gray-200 pl-6">
+                        <div class="text-right">
+                            <p class="text-sm font-medium text-gray-900"><?php echo htmlspecialchars($user['name']); ?></p>
+                            <p class="text-xs text-gray-500"><?php echo htmlspecialchars($user['email']); ?></p>
+                        </div>
+                        <a href="logout.php" class="ml-4 text-gray-600 hover:text-gray-900">Sign Out</a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -155,8 +226,8 @@ if (STRIPE_CONNECT_CLIENT_ID !== 'ca_test_YOUR_CLIENT_ID_HERE' && strpos(STRIPE_
     <div class="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <!-- Page Title -->
         <div class="mb-12">
-            <h2 class="text-4xl font-light mb-4">Payout Account</h2>
-            <p class="text-xl text-gray-600">Connect your Stripe account to receive payments from attorneys</p>
+            <h2 class="text-4xl font-light mb-4">Payout Settings</h2>
+            <p class="text-xl text-gray-600">Connect your Stripe account to receive payments directly. Actual payout history and amounts are shown in <a href="earnings.php" class="text-purple-600 hover:text-purple-700 font-medium">Transactions</a>.</p>
         </div>
 
         <!-- Error Message -->
@@ -173,24 +244,100 @@ if (STRIPE_CONNECT_CLIENT_ID !== 'ca_test_YOUR_CLIENT_ID_HERE' && strpos(STRIPE_
             </div>
         <?php endif; ?>
 
+        <!-- Stripe Verification Status View -->
+        <?php if ($showStatusView && $stripeVerification): ?>
+            <div class="mb-8 p-6 bg-white border rounded-lg <?php echo $stripeVerification['success'] ? 'border-green-200 bg-green-50' : 'border-red-200 bg-red-50'; ?>">
+                <div class="flex items-start gap-4">
+                    <div>
+                        <?php 
+                        $verifier = new StripeConnectVerifier();
+                        $badgeInfo = $verifier->getStatusBadge($stripeVerification['status']);
+                        ?>
+                        <div class="mb-4 inline-flex items-center gap-2 px-3 py-2 rounded-full <?php echo $badgeInfo['class']; ?>">
+                            <span class="font-semibold text-sm"><?php echo $badgeInfo['badge']; ?></span>
+                        </div>
+                        <h3 class="text-xl font-bold mb-2 <?php echo $stripeVerification['success'] ? 'text-green-900' : 'text-red-900'; ?>">
+                            <?php echo htmlspecialchars($stripeVerification['message']); ?>
+                        </h3>
+                        <p class="<?php echo $stripeVerification['success'] ? 'text-green-800' : 'text-red-800'; ?> mb-4">
+                            <?php echo htmlspecialchars($stripeVerification['recommendation']); ?>
+                        </p>
+
+                        <?php if (!empty($stripeVerification['restrictions'])): ?>
+                            <div class="mt-4 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                                <h4 class="font-bold text-yellow-900 mb-2">Required Information:</h4>
+                                <ul class="text-sm text-yellow-800 space-y-1">
+                                    <?php foreach ($stripeVerification['restrictions'] as $key => $items): ?>
+                                        <li>• <strong><?php echo ucfirst(str_replace('_', ' ', $key)); ?>:</strong>
+                                            <?php if (is_array($items)): ?>
+                                                <?php echo htmlspecialchars(implode(', ', $items)); ?>
+                                            <?php else: ?>
+                                                <?php echo htmlspecialchars($items); ?>
+                                            <?php endif; ?>
+                                        </li>
+                                    <?php endforeach; ?>
+                                </ul>
+                            </div>
+                        <?php endif; ?>
+
+                        <div class="mt-6 flex gap-3">
+                            <a href="dashboard.php" class="px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium">
+                                Go to Dashboard
+                            </a>
+                            <a href="https://dashboard.stripe.com/account/verification" target="_blank" class="px-6 py-2 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 font-medium">
+                                Stripe Dashboard
+                            </a>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        <?php endif; ?>
+
         <!-- Connection Status Card -->
         <div class="bg-white rounded-2xl shadow-sm p-8 mb-12">
             <div class="flex items-start justify-between">
                 <div>
                     <h3 class="text-2xl font-light mb-4">Connection Status</h3>
                     <?php if ($isConnected): ?>
+                        <?php
+                        $verifier = new StripeConnectVerifier();
+                        $badgeInfo = $verifier->getStatusBadge($stripeStatus);
+                        ?>
                         <div class="flex items-center gap-3 mb-6">
-                            <div class="w-3 h-3 bg-green-500 rounded-full"></div>
-                            <span class="text-lg font-medium text-green-700">Connected</span>
+                            <div class="px-4 py-2 rounded-full <?php echo $badgeInfo['class']; ?> font-semibold">
+                                <?php echo $badgeInfo['badge']; ?>
+                            </div>
                         </div>
-                        <p class="text-gray-600 mb-6">Your Stripe account is connected and ready to receive payments.</p>
+                        <p class="text-gray-600 mb-6">
+                            <?php 
+                            if ($stripeVerification && isset($stripeVerification['message'])) {
+                                echo htmlspecialchars($stripeVerification['message']);
+                            } else {
+                                echo 'Your Stripe account is connected.';
+                            }
+                            ?>
+                        </p>
                         
                         <!-- Connected Account Details -->
                         <div class="bg-gray-50 rounded-lg p-4 mb-6 space-y-2">
                             <p class="text-sm text-gray-600"><strong>Stripe Connect ID:</strong> <code class="bg-gray-100 px-2 py-1 rounded text-xs"><?php echo htmlspecialchars(substr($user['stripe_connect_id'], 0, 20) . '...'); ?></code></p>
-                            <p class="text-sm text-gray-600"><strong>Status:</strong> Active</p>
+                            <p class="text-sm text-gray-600"><strong>Status:</strong> <?php echo htmlspecialchars(ucfirst(str_replace('_', ' ', $stripeStatus ?? 'unknown'))); ?></p>
                             <p class="text-sm text-gray-600"><strong>Total Earnings:</strong> <?php echo formatCurrency($user['total_earnings_cents']); ?></p>
+                            <?php if (!empty($user['stripe_verification_checked'])): ?>
+                                <p class="text-sm text-gray-600"><strong>Last Verified:</strong> <?php echo date('M d, Y g:i A', strtotime($user['stripe_verification_checked'])); ?></p>
+                            <?php endif; ?>
                         </div>
+
+                        <!-- Status-specific alerts -->
+                        <?php if ($stripeStatus === 'pending_review'): ?>
+                            <div class="mb-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg">
+                                <p class="text-yellow-800 text-sm"><strong>⏳ Your account is under review.</strong> This typically takes 3-5 business days. Stripe should send you an email when verification is complete.</p>
+                            </div>
+                        <?php elseif ($stripeStatus === 'restricted'): ?>
+                            <div class="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+                                <p class="text-red-800 text-sm"><strong>✗ Your account has limitations.</strong> <a href="https://dashboard.stripe.com/account/verification" target="_blank" class="underline font-semibold">View details in Stripe dashboard</a> or contact Stripe support.</p>
+                            </div>
+                        <?php endif; ?>
 
                         <!-- Disconnect Form -->
                         <form method="POST" class="inline">
@@ -297,7 +444,7 @@ if (STRIPE_CONNECT_CLIENT_ID !== 'ca_test_YOUR_CLIENT_ID_HERE' && strpos(STRIPE_
                 <div class="space-y-4">
                     <div class="flex justify-between items-center pb-4 border-b border-gray-200">
                         <span class="text-gray-600">Stripe Processing</span>
-                        <span class="font-medium">2.9% + 30¢</span>
+                        <span class="font-medium">3% + 30¢</span>
                     </div>
                     <div class="flex justify-between items-center pb-4 border-b border-gray-200">
                         <span class="text-gray-600">RetainerLink Platform Fee</span>
@@ -305,9 +452,9 @@ if (STRIPE_CONNECT_CLIENT_ID !== 'ca_test_YOUR_CLIENT_ID_HERE' && strpos(STRIPE_
                     </div>
                     <div class="flex justify-between items-center pb-4 border-b border-gray-200">
                         <span class="text-gray-600">Your Payout</span>
-                        <span class="font-bold text-green-600">96.1% - 97.1%*</span>
+                        <span class="font-bold text-green-600">95.0% - 96.0%*</span>
                     </div>
-                    <p class="text-xs text-gray-600 mt-4">*Based on membership tier. Free tier: 2.9% Stripe + 1% platform fee = 96.1% payout. Pro tier: 2.9% Stripe only = 97.1% payout.</p>
+                    <p class="text-xs text-gray-600 mt-4">*Based on membership tier. Free tier: 3% Stripe + 1% platform fee = 95.0% payout. Pro tier: 3% Stripe only = 96.0% payout.</p>
                     <p class="text-sm text-gray-600 mt-6">Funds are transferred daily to your connected Stripe account. Payouts typically arrive within 1-2 business days depending on your bank.</p>
                 </div>
             </div>

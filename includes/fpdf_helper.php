@@ -471,16 +471,33 @@ function generateSignedPDF($retainer, $signatureImagePath, $linkId) {
         
         $filename = 'retainer_' . $linkId . '_signed_' . time() . '.pdf';
         $signedPath = STORAGE_PATH . 'pdfs/signed/' . $filename;
+        $tempPath = $signedPath . '.tmp'; // Write to temp file first
         
         if (!is_dir(STORAGE_PATH . 'pdfs/signed/')) {
             mkdir(STORAGE_PATH . 'pdfs/signed/', 0755, true);
         }
         
-        $pdf->Output('F', $signedPath);
-        return $signedPath;
+        // Write to temporary file first (atomic write pattern)
+        $pdf->Output('F', $tempPath);
+        
+        // Verify temp file is valid before moving to final location
+        if (file_exists($tempPath) && filesize($tempPath) > 100) {
+            if (rename($tempPath, $signedPath)) {
+                chmod($signedPath, 0644);
+                return $signedPath;
+            }
+        }
+        
+        // Clean up temp file if something went wrong
+        if (file_exists($tempPath)) {
+            unlink($tempPath);
+        }
+        
+        return false;
     } catch (Exception $e) {
         logError('Signed PDF generation failed', ['link_id' => $linkId, 'error' => $e->getMessage()]);
         return false;
     }
 }
 ?>
+

@@ -9,3 +9,10 @@
 [2025-11-26 18:38:05] Payment processed successfully | {"link_id":"1CF20399","charge_id":"ch_3SXsHgRZIlvPyBdx0kvYzAWl","amount":100000}
 [2025-11-26 18:47:13] Payment processed successfully | {"link_id":"8CAC76CA","charge_id":"ch_3SXsQVRZIlvPyBdx0PV3Tf9B","amount":100000}
 [2025-11-26 18:54:39] Payment processed successfully | {"link_id":"88588DCF","charge_id":"ch_3SXsXjRZIlvPyBdx0CL0tNdl","amount":100000}
+[2025-11-26 19:52:53] Payment processed successfully | {"link_id":"E4638F06","charge_id":"ch_3SXtS4RZIlvPyBdx0CK4DuD2","amount":100000}
+[2025-11-26 20:01:47] Payment processed successfully | {"link_id":"75AB956B","charge_id":"ch_3SXtagRZIlvPyBdx0pmOWWpJ","amount":500000}
+[2025-11-26 20:53:38] Payment processed successfully | {"link_id":"8F360BED","charge_id":"ch_3SXuOqRZIlvPyBdx1rStuyh5","amount":100000}
+[2025-11-26 21:33:19] Stripe subscription inactive | {"user_id":1,"status":"incomplete","subscription_id":"sub_1SXv1FRZIlvPyBdxbpNFvorr"}
+[2025-11-26 23:28:50] Stripe subscription inactive | {"user_id":1,"status":"incomplete","subscription_id":"sub_1SXwp2RZIlvPyBdx3pYuRQQs"}
+[2025-11-26 23:54:45] Payment processed successfully | {"link_id":"439C2C94","charge_id":"ch_3SXxE7RZIlvPyBdx0Px4QyZQ","amount":500000}
+[2025-11-27 00:31:22] Invalid request | {"link_id":"62C68410","error":"Only one of `application_fee_amount` and `transfer_data[amount]` can be specified."}

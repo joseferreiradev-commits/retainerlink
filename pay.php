@@ -6,6 +6,13 @@
 
 require_once 'config/database.php';
 require_once 'includes/utils.php';
+require_once 'includes/PDFIntegrityChecker.php';
+require_once 'includes/Logger.php';
+require_once 'includes/StripeConnectVerifier.php';
+
+$logger = new Logger($pdo);
+$pdfChecker = new PDFIntegrityChecker($logger);
+$verifier = new StripeConnectVerifier();
 
 $linkId = sanitizeInput($_GET['id'] ?? '');
 
@@ -23,6 +30,39 @@ if (!$retainer) {
 }
 
 $showSuccess = ($retainer['status'] === 'paid');
+$pdfMissing = false;
+
+// Check PDF file integrity
+if (!$showSuccess) {
+    // Display the merged preview PDF if available (original + signature page), otherwise the original unsigned PDF
+    $displayPdf = !empty($retainer['preview_pdf_path']) && file_exists($retainer['preview_pdf_path']) 
+        ? $retainer['preview_pdf_path']
+        : $retainer['unsigned_pdf_path'];
+    
+    // Verify PDF exists and is valid
+    if (!empty($displayPdf)) {
+        if (!$pdfChecker->isValidPDF($displayPdf)) {
+            $pdfMissing = true;
+            $logger->error("PDF file is invalid or missing", Logger::CATEGORY_PDF, [
+                'link_id' => $linkId,
+                'pdf_path' => $displayPdf,
+                'retainer_id' => $retainer['id']
+            ]);
+            
+            // Fix permissions just in case
+            $dirPath = dirname($displayPdf);
+            if (is_dir($dirPath)) {
+                $pdfChecker->fixDirectoryPermissions($dirPath);
+            }
+        }
+    } else {
+        $pdfMissing = true;
+        $logger->error("PDF path not set in database", Logger::CATEGORY_PDF, [
+            'link_id' => $linkId,
+            'retainer_id' => $retainer['id']
+        ]);
+    }
+}
 
 // Get template type display name
 $templateDisplay = 'Standard Retainer Agreement';
@@ -38,12 +78,14 @@ if ($retainer['template_type'] === 'uploaded') {
 
 $retainerAmount = $retainer['amount_cents'];
 
-// Get expert to check membership tier for fee calculation
-$stmt = $pdo->prepare('SELECT membership_tier, stripe_connect_id FROM users WHERE id = ?');
+// Get expert to check membership tier and Stripe connection status
+$stmt = $pdo->prepare('SELECT membership_tier, stripe_connect_id, stripe_connect_status FROM users WHERE id = ?');
 $stmt->execute([$retainer['user_id']]);
 $expertUser = $stmt->fetch();
 $isFreeTier = ($expertUser['membership_tier'] === 'free');
 $expertConnected = !empty($expertUser['stripe_connect_id']);
+$expertStripeStatus = $expertUser['stripe_connect_status'] ?? 'not_connected';
+$expertReady = ($expertConnected && $expertStripeStatus === 'connected');
 
 // Calculate payment processing & handling fee
 // Formula: (retainer * 3%) + $0.30
@@ -98,7 +140,8 @@ $csrfToken = generateCSRFToken();
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 flex items-center justify-between">
             <h1 class="text-2xl font-light text-white">RetainerLink</h1>
             <div class="flex items-center gap-2 text-green-400 text-sm">
-                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20" aria-labelledby="secure-icon-title">
+                    <title id="secure-icon-title">Secure connection</title>
                     <path fill-rule="evenodd" d="M5.293 9.707a1 1 0 010-1.414L9.586 4.414a1 1 0 111.414 1.414L7.414 9l3.586 3.586a1 1 0 01-1.414 1.414L9 10.414l-3.293 3.293a1 1 0 01-1.414-1.414L7.586 9 4 5.414a1 1 0 010-1.414z" clip-rule="evenodd"/>
                 </svg>
                 Secure & Encrypted
@@ -158,37 +201,66 @@ $csrfToken = generateCSRFToken();
                         </div>
                     </div>
                 </div>
+                <?php elseif ($expertConnected && !$expertReady): ?>
+                <!-- NOTICE: Expert account is not fully ready for payment -->
+                <div class="mb-8 p-6 bg-blue-50 border-2 border-blue-200 rounded-2xl">
+                    <div class="flex items-start gap-4">
+                        <svg class="w-6 h-6 text-blue-600 flex-shrink-0 mt-1" fill="currentColor" viewBox="0 0 20 20">
+                            <path fill-rule="evenodd" d="M18 5v8a2 2 0 01-2 2h-5l-5 4v-4H4a2 2 0 01-2-2V5a2 2 0 012-2h12a2 2 0 012 2zm-11-1a1 1 0 11-2 0 1 1 0 012 0zm3 0a1 1 0 11-2 0 1 1 0 012 0zm3 0a1 1 0 11-2 0 1 1 0 012 0z" clip-rule="evenodd"/>
+                        </svg>
+                        <div>
+                            <h3 class="text-base font-semibold text-blue-900 mb-2">Payment Not Available</h3>
+                            <p class="text-blue-800 text-sm">The legal professional hasn't completed their account setup yet. Please ask them to finalize their payment account settings before you can proceed with payment.</p>
+                        </div>
+                    </div>
+                </div>
                 <?php endif; ?>
                 
                 <div class="grid grid-cols-1 lg:grid-cols-5 gap-8">
                     <!-- Left: PDF Preview (Desktop) / Stacked (Mobile) -->
                     <div class="lg:col-span-3">
                         <div class="professional-card rounded-2xl overflow-hidden bg-gray-50" style="height: 500px;">
-                            <?php 
-                            // Display the merged preview PDF if available (original + signature page), otherwise the original unsigned PDF
-                            $displayPdf = !empty($retainer['preview_pdf_path']) && file_exists($retainer['preview_pdf_path']) 
-                                ? $retainer['preview_pdf_path']
-                                : $retainer['unsigned_pdf_path'];
-                            
-                            $pdfUrl = '';
-                            if (!empty($displayPdf) && file_exists($displayPdf)) {
-                                $pdfUrl = '/retainerlink/storage/pdfs/unsigned/' . basename($displayPdf);
-                            }
-                            ?>
-                            <?php if (!empty($pdfUrl)): ?>
-                                <iframe
-                                    src="<?php echo htmlspecialchars($pdfUrl); ?>"
-                                    type="application/pdf"
-                                    style="width: 100%; height: 100%; border: none;">
-                                </iframe>
-                            <?php else: ?>
-                                <div class="text-center text-gray-500 p-8">
-                                    <svg class="w-16 h-16 mx-auto mb-4 opacity-50" fill="currentColor" viewBox="0 0 20 20">
-                                        <path d="M4 4a2 2 0 012-2h6a1 1 0 00-1-1v1a2 2 0 00-2 2v12a2 2 0 002 2h6v1a1 1 0 001 1h-6a2 2 0 01-2-2V4z"/>
+                            <?php if ($pdfMissing): ?>
+                                <!-- PDF Error State -->
+                                <div class="flex flex-col items-center justify-center h-full p-8 text-center">
+                                    <svg class="w-16 h-16 mx-auto mb-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                        <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4v2m0 4v2M9 6l6-6m0 0l6 6m-6-6v12m0 0l-6-6m6 6l6 6"/>
                                     </svg>
-                                    <p class="font-medium">PDF Document</p>
-                                    <p class="text-sm">Retainer agreement</p>
+                                    <p class="font-semibold text-red-600 mb-2">PDF Not Available</p>
+                                    <p class="text-sm text-gray-600 mb-6">The retainer agreement PDF could not be loaded. This may be a temporary issue.</p>
+                                    <button onclick="location.reload()" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all">
+                                        ↻ Refresh Page
+                                    </button>
+                                    <p class="text-xs text-gray-500 mt-4">If the problem persists, please contact support.</p>
                                 </div>
+                            <?php else: ?>
+                                <?php 
+                                // Display the merged preview PDF if available (original + signature page), otherwise the original unsigned PDF
+                                $displayPdf = !empty($retainer['preview_pdf_path']) && file_exists($retainer['preview_pdf_path']) 
+                                    ? $retainer['preview_pdf_path']
+                                    : $retainer['unsigned_pdf_path'];
+                                
+                                $pdfUrl = '';
+                                if (!empty($displayPdf) && file_exists($displayPdf)) {
+                                    $pdfUrl = '/retainerlink/storage/pdfs/unsigned/' . basename($displayPdf);
+                                }
+                                ?>
+                                <?php if (!empty($pdfUrl)): ?>
+                                    <iframe
+                                        src="<?php echo htmlspecialchars($pdfUrl); ?>"
+                                        type="application/pdf"
+                                        style="width: 100%; height: 100%; border: none;"
+                                        onerror="handlePDFLoadError()">
+                                    </iframe>
+                                <?php else: ?>
+                                    <div class="text-center text-gray-500 p-8">
+                                        <svg class="w-16 h-16 mx-auto mb-4 opacity-50" fill="currentColor" viewBox="0 0 20 20">
+                                            <path d="M4 4a2 2 0 012-2h6a1 1 0 00-1-1v1a2 2 0 00-2 2v12a2 2 0 002 2h6v1a1 1 0 001 1h-6a2 2 0 01-2-2V4z"/>
+                                        </svg>
+                                        <p class="font-medium">PDF Document</p>
+                                        <p class="text-sm">Retainer agreement</p>
+                                    </div>
+                                <?php endif; ?>
                             <?php endif; ?>
                         </div>
                     </div>
@@ -254,16 +326,18 @@ $csrfToken = generateCSRFToken();
                             </div>
 
                             <!-- Payment Form -->
-                            <form id="payment-form" method="POST" action="process_payment.php" class="space-y-6" <?php echo !$expertConnected ? 'style="opacity: 0.5; pointer-events: none;"' : ''; ?>>
+                            <form id="payment-form" method="POST" action="process_payment.php" class="space-y-6" <?php echo !$expertReady ? 'style="opacity: 0.5; pointer-events: none;"' : ''; ?>>
                                 <input type="hidden" name="csrf_token" value="<?php echo $csrfToken; ?>">
                                 <input type="hidden" name="link_id" value="<?php echo htmlspecialchars($linkId); ?>">
                                 <input type="hidden" name="signature_data" id="signature-data">
 
                                 <!-- Signature Pad -->
                                 <div>
-                                    <label class="block text-sm font-semibold text-gray-900 mb-3">Your Signature</label>
-                                    <canvas id="signature-pad" class="signature-pad w-full" height="80" <?php echo !$expertConnected ? 'disabled' : ''; ?>></canvas>
-                                    <button type="button" onclick="clearSignature()" class="text-sm text-gray-500 hover:text-gray-700 mt-2" <?php echo !$expertConnected ? 'disabled' : ''; ?>>Clear Signature</button>
+                                    <label for="signature-pad" class="block text-sm font-semibold text-gray-900 mb-3">Your Signature <span aria-label="required">*</span></label>
+                                    <canvas id="signature-pad" class="signature-pad w-full border-2 border-gray-300 rounded focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 focus:outline-none" aria-label="Signature pad: Sign here using your mouse or touch" aria-describedby="signature-instructions" height="80" <?php echo !$expertReady ? 'disabled' : ''; ?> style="cursor: crosshair;"></canvas>
+                                    <p id="signature-instructions" class="text-xs text-gray-500 mt-2">Sign here using your mouse or touch</p>
+                                    <div id="signature-error" role="alert" aria-live="polite" aria-atomic="true" class="hidden mt-2 text-sm text-red-600"></div>
+                                    <button type="button" onclick="clearSignature()" class="text-sm text-gray-500 hover:text-gray-700 mt-2 focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 rounded px-2 py-1 focus:outline-none" <?php echo !$expertReady ? 'disabled' : ''; ?>>Clear Signature</button>
                                     
                                     <!-- Info about signed PDF -->
                                     <div class="mt-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
@@ -275,15 +349,15 @@ $csrfToken = generateCSRFToken();
 
                                 <!-- Stripe Card Element -->
                                 <div>
-                                    <label class="block text-sm font-semibold text-gray-900 mb-3">Payment Details</label>
-                                    <div id="stripe-element" <?php echo !$expertConnected ? 'style="opacity: 0.5;"' : ''; ?>></div>
-                                    <div id="stripe-errors" class="text-red-600 text-sm mt-2"></div>
+                                    <label for="stripe-element" class="block text-sm font-semibold text-gray-900 mb-3">Payment Details</label>
+                                    <div id="stripe-element" class="border border-gray-300 rounded px-4 py-3 focus-within:ring-2 focus-within:ring-offset-2 focus-within:ring-blue-500" aria-label="Credit card payment details" aria-describedby="stripe-errors" <?php echo !$expertReady ? 'style="opacity: 0.5;"' : ''; ?>></div>
+                                    <div id="stripe-errors" class="text-red-600 text-sm mt-2" role="alert" aria-live="polite" aria-atomic="true"></div>
                                 </div>
 
                                 <!-- Terms -->
                                 <div class="flex items-start gap-3 p-4 bg-blue-50 rounded-lg">
-                                    <input type="checkbox" id="agree-terms" required class="mt-1" <?php echo !$expertConnected ? 'disabled' : ''; ?>>
-                                    <label for="agree-terms" class="text-sm text-gray-700">
+                                    <input type="checkbox" id="agree-terms" required class="mt-1 focus:ring-2 focus:ring-offset-2 focus:ring-blue-500 cursor-pointer" aria-describedby="terms-description" <?php echo !$expertReady ? 'disabled' : ''; ?>>
+                                    <label for="agree-terms" id="terms-description" class="text-sm text-gray-700 cursor-pointer">
                                         I agree to the terms of this retainer agreement and authorize a charge of <strong><?php echo formatCurrency($totalChargeAmount); ?></strong> (retainer + processing fee) to my card.
                                     </label>
                                 </div>
@@ -292,17 +366,24 @@ $csrfToken = generateCSRFToken();
                                 <button
                                     type="submit"
                                     id="submit-button"
-                                    class="w-full py-4 px-6 bg-gradient-to-r from-green-600 to-green-700 text-white font-bold text-lg rounded-lg hover:shadow-lg transition-all disabled:opacity-50 disabled:cursor-not-allowed"
-                                    <?php echo !$expertConnected ? 'disabled' : ''; ?>>
-                                    <?php echo !$expertConnected ? 'Payment Setup Required' : 'Pay & Sign Agreement'; ?>
+                                    class="w-full py-4 px-6 bg-gradient-to-r from-green-600 to-green-700 text-white font-bold text-lg rounded-lg hover:shadow-lg transition-all focus:ring-2 focus:ring-offset-2 focus:ring-green-500 focus:outline-none disabled:opacity-50 disabled:cursor-not-allowed"
+                                    <?php echo !$expertReady ? 'disabled' : ''; ?>>
+                                    <span id="button-text"><?php echo !$expertReady ? 'Payment Setup Required' : 'Pay & Sign Agreement'; ?></span>
+                                    <span id="button-spinner" style="display: none;" class="inline-block ml-2">
+                                        <svg class="animate-spin h-5 w-5 text-white inline" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                                            <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                                            <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                                        </svg>
+                                    </span>
                                 </button>
                             </form>
 
                             <!-- Trust Badges -->
                             <div class="mt-8 pt-8 border-t border-gray-200">
-                                <div class="flex items-center justify-center gap-6 text-sm text-gray-600">
+                                <div class="flex items-center justify-center gap-6 text-sm text-gray-800">
                                     <div class="flex items-center gap-2">
-                                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+                                        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20" aria-labelledby="ssl-icon-title">
+                                            <title id="ssl-icon-title">256-bit SSL encryption</title>
                                             <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/>
                                         </svg>
                                         <span>256-bit SSL</span>
@@ -360,29 +441,105 @@ $csrfToken = generateCSRFToken();
             signaturePad.clear();
         }
 
-        // Form submission
+        // Enhanced error display modal
+        function showErrorModal(errorMessage, declineCode, actionText) {
+            const modal = document.createElement('div');
+            modal.className = 'fixed inset-0 bg-black bg-opacity-50 flex items-center justify-center p-4 z-50';
+            modal.innerHTML = `
+                <div class="bg-white rounded-2xl shadow-2xl max-w-md w-full p-8">
+                    <div class="flex items-center justify-center w-12 h-12 mx-auto bg-red-100 rounded-full mb-4">
+                        <svg class="w-6 h-6 text-red-600" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4m0 4v.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+                        </svg>
+                    </div>
+                    <h3 class="text-xl font-bold text-gray-900 text-center mb-2">Payment Failed</h3>
+                    <p class="text-gray-700 text-center mb-4">${escapeHtml(errorMessage)}</p>
+                    ${actionText ? `<p class="text-sm text-gray-600 text-center mb-6 p-3 bg-blue-50 rounded-lg">${escapeHtml(actionText)}</p>` : ''}
+                    <div class="space-y-3">
+                        <button onclick="location.reload()" class="w-full py-3 px-4 bg-blue-600 text-white font-semibold rounded-lg hover:bg-blue-700 transition-all">
+                            Try Again
+                        </button>
+                        <button onclick="document.querySelector('[onclick*=showErrorModal]').parentElement.parentElement.removeChild(document.querySelector('[onclick*=showErrorModal]').parentElement);" 
+                                class="w-full py-3 px-4 border border-gray-300 text-gray-700 font-semibold rounded-lg hover:bg-gray-50 transition-all" onclick="this.parentElement.parentElement.parentElement.remove()">
+                            Close
+                        </button>
+                        <a href="mailto:support@retainerlink.com?subject=Payment%20Issue%20(${declineCode || 'general'})" 
+                           class="block w-full py-3 px-4 text-center text-gray-700 border border-gray-300 font-semibold rounded-lg hover:bg-gray-50 transition-all">
+                            Contact Support
+                        </a>
+                    </div>
+                </div>
+            `;
+            
+            document.body.appendChild(modal);
+            modal.onclick = (e) => {
+                if (e.target === modal) modal.remove();
+            };
+            
+            return modal;
+        }
+
+        function escapeHtml(text) {
+            const map = {
+                '&': '&amp;',
+                '<': '&lt;',
+                '>': '&gt;',
+                '"': '&quot;',
+                "'": '&#039;'
+            };
+            return text.replace(/[&<>"']/g, m => map[m]);
+        }
+
+        // Form submission with enhanced error handling and rate limiting
+        let isSubmitting = false;
+        const FORM_SUBMIT_COOLDOWN = 5; // seconds
+        let lastSubmitTime = 0;
+
         document.getElementById('payment-form').addEventListener('submit', async (e) => {
             e.preventDefault();
 
             const submitButton = document.getElementById('submit-button');
+            const buttonText = document.getElementById('button-text');
+            const buttonSpinner = document.getElementById('button-spinner');
             const signatureData = document.getElementById('signature-data');
+            const errorContainer = document.getElementById('stripe-errors');
+            const originalButtonText = 'Pay & Sign Agreement';
 
-            if (signaturePad.isEmpty()) {
-                alert('Please sign the agreement');
+            // Rate limiting: prevent rapid submission (5 second cooldown)
+            const now = Date.now() / 1000;
+            if (isSubmitting || (now - lastSubmitTime) < FORM_SUBMIT_COOLDOWN) {
+                const remainingSeconds = Math.ceil(FORM_SUBMIT_COOLDOWN - (now - lastSubmitTime));
+                showErrorModal(
+                    `Please wait ${remainingSeconds} second${remainingSeconds > 1 ? 's' : ''} before trying again.`,
+                    'rate_limit',
+                    'This prevents accidental duplicate charges.'
+                );
                 return;
             }
 
+            if (signaturePad.isEmpty()) {
+                const sigError = document.getElementById('signature-error');
+                sigError.textContent = 'Please sign the agreement before submitting.';
+                sigError.classList.remove('hidden');
+                sigError.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                return;
+            }
+
+            // Mark as submitting and disable button
+            isSubmitting = true;
+            lastSubmitTime = now;
             submitButton.disabled = true;
-            submitButton.textContent = 'Processing...';
+            buttonText.style.display = 'none';
+            buttonSpinner.style.display = 'inline-block';
+            errorContainer.textContent = '';
 
             try {
                 // Create payment token
                 const { token } = await stripe.createToken(cardElement);
 
                 if (token.error) {
-                    document.getElementById('stripe-errors').textContent = token.error.message;
-                    submitButton.disabled = false;
-                    submitButton.textContent = 'Pay & Sign Agreement';
+                    showErrorModal(token.error.message, 'token_error', 'Please check your card details and try again.');
+                    resetSubmitButton(submitButton, buttonText, buttonSpinner, originalButtonText);
                     return;
                 }
 
@@ -405,21 +562,35 @@ $csrfToken = generateCSRFToken();
                     // Redirect to success page (which will show success message and PDF download)
                     window.location.href = data.redirect;
                 } else {
-                    document.getElementById('stripe-errors').textContent = data.error || 'Payment failed';
-                    submitButton.disabled = false;
-                    submitButton.textContent = 'Pay & Sign Agreement';
-                    // Clear signature if payment failed so user can try again
-                    signaturePad.clear();
+                    // Show detailed error modal with decline code if available
+                    showErrorModal(
+                        data.error || 'Payment could not be processed. Please try again.',
+                        data.declineCode || 'unknown',
+                        data.actionText || 'Try a different card or contact your bank.'
+                    );
+                    resetSubmitButton(submitButton, buttonText, buttonSpinner, originalButtonText);
+                    // Keep signature on form for easier retry - don't clear it
                 }
             } catch (error) {
                 console.error('Error:', error);
-                document.getElementById('stripe-errors').textContent = 'An error occurred. Please try again.';
-                submitButton.disabled = false;
-                submitButton.textContent = 'Pay & Sign Agreement';
-                // Clear signature if error occurred
-                signaturePad.clear();
+                showErrorModal(
+                    'A network error occurred. Please check your connection and try again.',
+                    'network_error',
+                    'If the problem persists, try using a different browser or network.'
+                );
+                resetSubmitButton(submitButton, buttonText, buttonSpinner, originalButtonText);
+                // Keep signature on form for easier retry
             }
         });
+
+        // Helper function to reset submit button state
+        function resetSubmitButton(button, textEl, spinnerEl, originalText) {
+            isSubmitting = false;
+            button.disabled = false;
+            textEl.textContent = originalText;
+            textEl.style.display = 'inline';
+            spinnerEl.style.display = 'none';
+        }
 
         // Resize canvas on window resize
         window.addEventListener('resize', () => {
@@ -431,6 +602,26 @@ $csrfToken = generateCSRFToken();
             ctx.scale(dpr, dpr);
             signaturePad.clear();
         });
+
+        // Handle PDF loading errors
+        function handlePDFLoadError() {
+            const pdfContainer = document.querySelector('.professional-card');
+            if (pdfContainer) {
+                pdfContainer.innerHTML = `
+                    <div class="flex flex-col items-center justify-center h-full p-8 text-center">
+                        <svg class="w-16 h-16 mx-auto mb-4 text-red-500" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4v2m0 4v2M9 6l6-6m0 0l6 6m-6-6v12m0 0l-6-6m6 6l6 6"/>
+                        </svg>
+                        <p class="font-semibold text-red-600 mb-2">PDF Loading Failed</p>
+                        <p class="text-sm text-gray-600 mb-6">There was an error loading the PDF. This may be a temporary issue.</p>
+                        <button onclick="location.reload()" class="px-4 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all">
+                            ↻ Refresh Page
+                        </button>
+                        <p class="text-xs text-gray-500 mt-4">If the problem persists, please contact support.</p>
+                    </div>
+                `;
+            }
+        }
     </script>
 </body>
 </html>

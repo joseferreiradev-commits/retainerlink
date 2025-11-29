@@ -23,27 +23,13 @@ public_html/logs/*.log
 *.sqlite
 *.sqlite3
 
-# Dependencies (not tracked - manually download)
-libs/fpdf/
-libs/stripe-php/
-
-# Backups
-*.backup
-*.bak
-*.old
-
-# Temporary files
-tmp/
-temp/
-*.tmp
-
-# Node modules (if added later)
-node_modules/
-package-lock.json
-
-# Composer (if added later)
+# Dependencies (managed via Composer, not tracked)
 vendor/
-composer.lock
+composer.phar
+/bin/
+
+# Composer lock file (COMMIT THIS - ensures reproducible installs)
+# composer.lock  # <- Uncomment if you want to exclude lock file
 
 # IDE
 .vscode/settings.json

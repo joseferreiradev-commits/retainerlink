@@ -5,6 +5,11 @@
  */
 
 // ============================================
+// Load Composer Autoloader
+// ============================================
+require_once __DIR__ . '/../vendor/autoload.php';
+
+// ============================================
 // Load Environment Variables from .env file
 // ============================================
 function loadEnv($filePath = __DIR__ . '/../.env') {

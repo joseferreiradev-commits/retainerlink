@@ -9,9 +9,21 @@ require_once 'config/database.php';
 require_once 'includes/auth.php';
 require_once 'includes/utils.php';
 require_once 'includes/fpdf_helper.php';
+require_once 'includes/PDFIntegrityChecker.php';
+require_once 'includes/Logger.php';
+require_once 'includes/StripeConnectVerifier.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
+
+// Initialize PDF checker and logger
+$logger = new Logger($pdo);
+$pdfChecker = new PDFIntegrityChecker($logger);
+
+// Verify Pro status with Stripe (sync database if needed)
+isProWithStripeVerification($pdo, $user);
+$user = getCurrentUser($pdo); // Refresh user data after verification
+
 $isPremiumUser = ($user['membership_tier'] === 'pro');
 
 $error = '';
@@ -149,16 +161,37 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_retainer'])) {
                         
                         // Handle PDF based on template type
                         if ($templateType === 'uploaded' && !empty($customPdfPath)) {
-                            // Use uploaded PDF, but generate preview for payment page
-                            $stmt = $pdo->prepare('UPDATE retainers SET unsigned_pdf_path = ? WHERE id = ?');
-                            $stmt->execute([$customPdfPath, $retainerId]);
-                            
-                            // Generate preview showing signature page
-                            $previewPath = generatePreviewPDF($retainerData, $linkId);
-                            if ($previewPath) {
-                                // Store preview separately for display (we'll use this on pay.php)
-                                $stmt = $pdo->prepare('UPDATE retainers SET preview_pdf_path = ? WHERE id = ?');
-                                $stmt->execute([$previewPath, $retainerId]);
+                            // Validate uploaded PDF
+                            if (!$pdfChecker->isValidPDF($customPdfPath)) {
+                                $error = 'The uploaded PDF file is invalid or corrupted. Please try uploading again.';
+                                // Delete the invalid retainer record
+                                $stmt = $pdo->prepare('DELETE FROM retainers WHERE id = ?');
+                                $stmt->execute([$retainerId]);
+                            } else {
+                                // Use uploaded PDF, but generate preview for payment page
+                                $stmt = $pdo->prepare('UPDATE retainers SET unsigned_pdf_path = ? WHERE id = ?');
+                                $stmt->execute([$customPdfPath, $retainerId]);
+                                
+                                // Generate preview showing signature page
+                                $previewPath = generatePreviewPDF($retainerData, $linkId);
+                                if ($previewPath) {
+                                    // Verify preview PDF is valid
+                                    if ($pdfChecker->isValidPDF($previewPath)) {
+                                        // Store preview separately for display (we'll use this on pay.php)
+                                        $stmt = $pdo->prepare('UPDATE retainers SET preview_pdf_path = ? WHERE id = ?');
+                                        $stmt->execute([$previewPath, $retainerId]);
+                                        
+                                        $logger->info('Custom PDF uploaded and validated', Logger::CATEGORY_PDF, [
+                                            'link_id' => $linkId,
+                                            'file_size' => $pdfChecker->getFileSizeFormatted($customPdfPath)
+                                        ]);
+                                    } else {
+                                        $logger->error('Generated preview PDF validation failed', Logger::CATEGORY_PDF, [
+                                            'link_id' => $linkId,
+                                            'preview_path' => $previewPath
+                                        ]);
+                                    }
+                                }
                             }
                         } else if ($templateType === 'standard' || $templateType === 'premium') {
                             // Generate standard PDF
@@ -171,22 +204,44 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['create_retainer'])) {
                             ]);
                             
                             if ($pdfPath) {
-                                $stmt = $pdo->prepare('UPDATE retainers SET unsigned_pdf_path = ? WHERE id = ?');
-                                $stmt->execute([$pdfPath, $retainerId]);
+                                // Verify generated PDF is valid
+                                if ($pdfChecker->isValidPDF($pdfPath)) {
+                                    $stmt = $pdo->prepare('UPDATE retainers SET unsigned_pdf_path = ? WHERE id = ?');
+                                    $stmt->execute([$pdfPath, $retainerId]);
+                                    
+                                    $logger->info('Standard PDF generated and validated', Logger::CATEGORY_PDF, [
+                                        'link_id' => $linkId,
+                                        'file_size' => $pdfChecker->getFileSizeFormatted($pdfPath)
+                                    ]);
+                                } else {
+                                    $logger->error('Generated standard PDF validation failed', Logger::CATEGORY_PDF, [
+                                        'link_id' => $linkId,
+                                        'pdf_path' => $pdfPath
+                                    ]);
+                                    $error = 'PDF generation failed. Please try again.';
+                                }
+                            } else {
+                                $error = 'Failed to generate PDF. Please try again.';
+                                $logger->error('Standard PDF generation returned null', Logger::CATEGORY_PDF, [
+                                    'link_id' => $linkId,
+                                    'user_id' => $user['id']
+                                ]);
                             }
                         }
                         
-                        // Increment retainers count for free tier
-                        if (!$isPremiumUser) {
+                        // Increment retainers count for free tier (only if no error)
+                        if (empty($error) && !$isPremiumUser) {
                             $stmt = $pdo->prepare('UPDATE users SET retainers_count = retainers_count + 1 WHERE id = ?');
                             $stmt->execute([$user['id']]);
                         }
                         
                         // Log action
-                        logAudit($pdo, $user['id'], 'RETAINER_CREATED', 'retainers', $retainerId, [
-                            'case_name' => $caseName,
-                            'amount_cents' => $amountCents
-                        ]);
+                        if (empty($error)) {
+                            logAudit($pdo, $user['id'], 'RETAINER_CREATED', 'retainers', $retainerId, [
+                                'case_name' => $caseName,
+                                'amount_cents' => $amountCents
+                            ]);
+                        }
                         
                         $_SESSION['success'] = "Retainer created successfully!";
                         $_SESSION['link_id'] = $linkId;
@@ -248,7 +303,8 @@ $csrfToken = generateCSRFToken();
                 </div>
                 <div class="flex items-center gap-6">
                     <a href="dashboard.php" class="nav-link active text-gray-700 hover:text-gray-900 font-medium pb-4">Dashboard</a>
-                    <a href="earnings.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Earnings</a>
+                    <a href="earnings.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Transactions</a>
+                    <a href="connect-stripe.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Payouts</a>
                     <a href="memberships.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4 <?php echo !$isPremiumUser ? 'bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full' : ''; ?>">
                         <?php echo !$isPremiumUser ? 'Upgrade' : 'Pro'; ?>
                     </a>
@@ -313,20 +369,38 @@ $csrfToken = generateCSRFToken();
                     Connect Now
                 </a>
             </div>
-        <?php else: ?>
-            <div class="mb-8 p-6 bg-green-50 border border-green-200 rounded-2xl flex items-center justify-between">
-                <div class="flex items-center gap-3">
-                    <svg class="w-6 h-6 text-green-600" fill="currentColor" viewBox="0 0 20 20">
-                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
-                    </svg>
+        <?php else: 
+            // Get verification details if available
+            $verifier = new StripeConnectVerifier();
+            $stripeStatus = $user['stripe_connect_status'] ?? 'not_connected';
+            $statusBadge = $verifier->getStatusBadge($stripeStatus);
+            $statusMessage = $verifier->getStatusMessage($stripeStatus);
+        ?>
+            <div class="mb-8 p-6 bg-white border rounded-2xl">
+                <div class="flex items-start justify-between">
                     <div>
-                        <h3 class="text-lg font-medium text-green-900">Stripe Connected</h3>
-                        <p class="text-sm text-green-800">You're ready to receive payments</p>
+                        <div class="flex items-center gap-2 mb-2">
+                            <div class="px-3 py-1 rounded-full text-sm font-semibold <?php echo $statusBadge['class']; ?>">
+                                <?php echo $statusBadge['badge']; ?>
+                            </div>
+                        </div>
+                        <h3 class="text-lg font-medium text-gray-900 mb-1">Stripe Account Status</h3>
+                        <p class="text-gray-600 mb-4"><?php echo htmlspecialchars($statusMessage); ?></p>
+                        
+                        <?php if ($stripeStatus === 'pending_review'): ?>
+                            <p class="text-sm text-yellow-700 bg-yellow-50 px-3 py-2 rounded-lg mb-4 border border-yellow-200">
+                                <strong>⏳ Under Review:</strong> Your Stripe account is being reviewed. This typically takes 3-5 business days. Stripe should email you when verification is complete.
+                            </p>
+                        <?php elseif ($stripeStatus === 'restricted'): ?>
+                            <p class="text-sm text-red-700 bg-red-50 px-3 py-2 rounded-lg mb-4 border border-red-200">
+                                <strong>✗ Restricted:</strong> Your Stripe account has limitations. <a href="https://dashboard.stripe.com/account/verification" target="_blank" class="underline font-semibold">Contact Stripe</a> for details.
+                            </p>
+                        <?php endif; ?>
                     </div>
+                    <a href="connect-stripe.php" class="flex-shrink-0 text-gray-600 hover:text-gray-900 font-medium underline">
+                        Manage
+                    </a>
                 </div>
-                <a href="connect-stripe.php" class="flex-shrink-0 text-green-600 hover:text-green-700 font-medium underline">
-                    Manage
-                </a>
             </div>
         <?php endif; ?>
 

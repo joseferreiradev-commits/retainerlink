@@ -7,6 +7,8 @@
 require_once 'config/database.php';
 require_once 'includes/auth.php';
 require_once 'includes/utils.php';
+require_once 'includes/Logger.php';
+require_once 'includes/EmailService.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
@@ -19,6 +21,8 @@ if (!isset($_SESSION['upgrade_initiated'])) {
 
 $error = '';
 $priceId = $_SESSION['upgrade_price_id'] ?? STRIPE_PRO_PRICE_ID;
+$logger = new Logger();
+$emailService = new EmailService($logger, getenv('SENDGRID_API_KEY'));
 
 // Handle subscription
 if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['subscribe'])) {
@@ -26,7 +30,6 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['subscribe'])) {
         $error = 'Security token expired.';
     } else {
         // Load Stripe SDK
-        require_once 'libs/stripe-php/init.php';
         
         \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
 
@@ -50,15 +53,36 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['subscribe'])) {
 
             // Create subscription with payment method
             $token = sanitizeInput($_POST['stripeToken'] ?? '');
+            
+            if (empty($token)) {
+                throw new Exception('Payment method token is required');
+            }
 
-            // Create subscription
+            // Create a PaymentMethod from the token
+            $paymentMethod = \Stripe\PaymentMethod::create([
+                'type' => 'card',
+                'card' => ['token' => $token],
+            ]);
+            
+            // Attach payment method to customer
+            $paymentMethod->attach([
+                'customer' => $customer->id,
+            ]);
+            
+            // Set as default payment method
+            \Stripe\Customer::update($customer->id, [
+                'invoice_settings' => [
+                    'default_payment_method' => $paymentMethod->id,
+                ],
+            ]);
+
+            // Create subscription with the payment method
             $subscription = \Stripe\Subscription::create([
                 'customer' => $customer->id,
                 'items' => [['price' => $priceId]],
-                'payment_behavior' => 'default_incomplete',
-                'payment_settings' => [
-                    'save_default_payment_method' => 'on_subscription',
-                ],
+                'default_payment_method' => $paymentMethod->id,
+                'payment_behavior' => 'error_if_incomplete',  // Fail if payment can't be collected immediately
+                'billing_cycle_anchor' => time(),
                 'expand' => ['latest_invoice.payment_intent'],
             ]);
 
@@ -77,6 +101,14 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['subscribe'])) {
             // Log action
             logAudit($pdo, $user['id'], 'PRO_UPGRADED', 'memberships', $user['id'], [
                 'stripe_subscription_id' => $subscription->id
+            ]);
+
+            // Send subscription confirmation email
+            $emailService->sendSubscriptionConfirmation($user['email'], $user['name'], [
+                'tier' => 'Pro',
+                'billing_date' => date('F j, Y'),
+                'amount' => '$29.00',
+                'renews' => date('F j, Y', strtotime('+1 month'))
             ]);
 
             unset($_SESSION['upgrade_initiated']);
@@ -123,7 +155,7 @@ $csrfToken = generateCSRFToken();
 
             <!-- Error Message -->
             <?php if ($error): ?>
-                <div class="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg">
+                <div id="form-error" class="mb-6 p-4 bg-red-50 border border-red-200 rounded-lg" role="alert" aria-live="assertive" aria-atomic="true">
                     <p class="text-red-700 font-medium text-sm"><?php echo htmlspecialchars($error); ?></p>
                 </div>
             <?php endif; ?>
@@ -148,40 +180,43 @@ $csrfToken = generateCSRFToken();
 
                 <!-- Cardholder Name -->
                 <div>
-                    <label class="block text-sm font-medium text-gray-900 mb-2">Full Name</label>
-                    <input type="text" required value="<?php echo htmlspecialchars($user['name']); ?>" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500">
+                    <label for="card-name" class="block text-sm font-medium text-gray-900 mb-2">Full Name <span class="text-red-600" aria-label="required">*</span></label>
+                    <input type="text" id="card-name" name="card-name" required value="<?php echo htmlspecialchars($user['name']); ?>" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2" aria-describedby="name-help">
+                    <p id="name-help" class="text-xs text-gray-500 mt-1">This name will appear on your subscription account</p>
                 </div>
 
                 <!-- Email -->
                 <div>
-                    <label class="block text-sm font-medium text-gray-900 mb-2">Email</label>
-                    <input type="email" required value="<?php echo htmlspecialchars($user['email']); ?>" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500" readonly>
+                    <label for="card-email" class="block text-sm font-medium text-gray-900 mb-2">Email</label>
+                    <input type="email" id="card-email" name="card-email" required value="<?php echo htmlspecialchars($user['email']); ?>" class="w-full px-4 py-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2" readonly aria-describedby="email-help">
+                    <p id="email-help" class="text-xs text-gray-500 mt-1">We'll use this to send billing information</p>
                 </div>
 
                 <!-- Stripe Card Element -->
                 <div>
-                    <label class="block text-sm font-medium text-gray-900 mb-2">Card Details</label>
-                    <div id="stripe-element" class="px-4 py-3 border border-gray-300 rounded-lg"></div>
-                    <div id="stripe-errors" class="text-red-600 text-sm mt-2"></div>
+                    <label for="stripe-element" class="block text-sm font-medium text-gray-900 mb-2">Card Details <span class="text-red-600" aria-label="required">*</span></label>
+                    <div id="stripe-element" class="px-4 py-3 border border-gray-300 rounded-lg focus-within:ring-2 focus-within:ring-purple-500 focus-within:ring-offset-2" aria-label="Credit card payment details" aria-describedby="stripe-errors"></div>
+                    <div id="stripe-errors" class="text-red-600 text-sm mt-2 p-2 bg-red-50 rounded" role="alert" aria-live="polite" aria-atomic="true" aria-hidden="true"></div>
                 </div>
 
                 <!-- Agreement -->
                 <div class="flex items-start gap-3">
-                    <input type="checkbox" id="agree" required class="mt-1">
-                    <label for="agree" class="text-sm text-gray-700">
+                    <input type="checkbox" id="agree" name="agree" required class="mt-1 focus:ring-2 focus:ring-offset-2 focus:ring-purple-500 cursor-pointer" aria-describedby="agree-description">
+                    <label for="agree" id="agree-description" class="text-sm text-gray-700 cursor-pointer">
                         I agree to the subscription terms and can cancel anytime.
                     </label>
                 </div>
 
                 <!-- Submit Button -->
-                <button type="submit" id="submit-button" class="w-full py-4 px-6 bg-gradient-to-r from-purple-600 to-purple-700 text-white font-bold rounded-lg hover:shadow-lg transition-all">
+                <button type="submit" id="submit-button" class="w-full py-4 px-6 bg-gradient-to-r from-purple-600 to-purple-700 text-white font-bold rounded-lg hover:shadow-lg transition-all focus:outline-none focus:ring-2 focus:ring-purple-500 focus:ring-offset-2 disabled:opacity-50 disabled:cursor-not-allowed">
                     Subscribe Now - $29/month
                 </button>
             </form>
 
             <!-- Trust -->
-            <div class="mt-8 pt-8 border-t border-gray-200 flex items-center justify-center gap-2 text-sm text-gray-600">
-                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20">
+            <div class="mt-8 pt-8 border-t border-gray-200 flex items-center justify-center gap-2 text-sm text-gray-800">
+                <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 20 20" aria-labelledby="ssl-title">
+                    <title id="ssl-title">256-bit SSL encryption</title>
                     <path fill-rule="evenodd" d="M5 9V7a5 5 0 0110 0v2a2 2 0 012 2v5a2 2 0 01-2 2H5a2 2 0 01-2-2v-5a2 2 0 012-2zm8-2v2H7V7a3 3 0 016 0z" clip-rule="evenodd"/>
                 </svg>
                 <span>Secure payment by Stripe</span>
@@ -199,8 +234,10 @@ $csrfToken = generateCSRFToken();
             const displayError = document.getElementById('stripe-errors');
             if (event.error) {
                 displayError.textContent = event.error.message;
+                displayError.setAttribute('aria-hidden', 'false');
             } else {
                 displayError.textContent = '';
+                displayError.setAttribute('aria-hidden', 'true');
             }
         });
 
@@ -209,15 +246,18 @@ $csrfToken = generateCSRFToken();
             e.preventDefault();
 
             const submitButton = document.getElementById('submit-button');
+            const errorEl = document.getElementById('stripe-errors');
             submitButton.disabled = true;
             submitButton.textContent = 'Processing...';
 
             const { token } = await stripe.createToken(cardElement);
 
             if (token.error) {
-                document.getElementById('stripe-errors').textContent = token.error.message;
+                errorEl.textContent = token.error.message;
+                errorEl.setAttribute('aria-hidden', 'false');
+                errorEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
                 submitButton.disabled = false;
-                submitButton.textContent = 'Subscribe Now - $99/month';
+                submitButton.textContent = 'Subscribe Now - $29/month';
             } else {
                 const input = document.createElement('input');
                 input.type = 'hidden';

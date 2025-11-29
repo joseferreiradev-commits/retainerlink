@@ -7,9 +7,14 @@
 require_once 'config/database.php';
 require_once 'includes/auth.php';
 require_once 'includes/utils.php';
+require_once 'includes/StripeConnectVerifier.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
+
+// Check membership tier
+\Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
+$isPremiumUser = isProWithStripeVerification($pdo, $user['id']);
 
 // Get all paid retainers with payout info
 $stmt = $pdo->prepare('
@@ -34,26 +39,49 @@ $transactions = $stmt->fetchAll();
 
 // Check Stripe Connect status
 $isConnected = !empty($user['stripe_connect_id']);
+$stripeStatus = $user['stripe_connect_status'] ?? 'not_connected';
+$verifier = new StripeConnectVerifier();
+$statusBadge = $verifier->getStatusBadge($stripeStatus);
 ?>
 <!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Transaction History - RetainerLink</title>
+    <title>Transactions - RetainerLink</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            background: #f5f5f7;
+        }
+        .nav-link.active {
+            color: #667eea;
+            border-bottom: 2px solid #667eea;
+        }
+    </style>
 </head>
 <body class="bg-gray-50">
     <!-- Navigation -->
     <nav class="bg-white shadow-sm border-b border-gray-200">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
             <div class="flex justify-between items-center h-16">
-                <h1 class="text-2xl font-light">RetainerLink</h1>
+                <div class="flex items-center">
+                    <h1 class="text-2xl font-light">RetainerLink</h1>
+                </div>
                 <div class="flex items-center gap-6">
-                    <a href="dashboard.php" class="text-gray-600 hover:text-gray-900 font-medium">Dashboard</a>
-                    <a href="earnings.php" class="text-purple-600 font-medium">Transactions</a>
-                    <a href="connect-stripe.php" class="text-gray-600 hover:text-gray-900 font-medium">Payouts</a>
-                    <a href="logout.php" class="text-gray-600 hover:text-gray-900">Sign Out</a>
+                    <a href="dashboard.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Dashboard</a>
+                    <a href="earnings.php" class="nav-link active text-gray-700 hover:text-gray-900 font-medium pb-4">Transactions</a>
+                    <a href="connect-stripe.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Payouts</a>
+                    <a href="memberships.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4 <?php echo !$isPremiumUser ? 'bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full' : ''; ?>">
+                        <?php echo !$isPremiumUser ? 'Upgrade' : 'Pro'; ?>
+                    </a>
+                    <div class="flex items-center gap-3 border-l border-gray-200 pl-6">
+                        <div class="text-right">
+                            <p class="text-sm font-medium text-gray-900"><?php echo htmlspecialchars($user['name']); ?></p>
+                            <p class="text-xs text-gray-500"><?php echo htmlspecialchars($user['email']); ?></p>
+                        </div>
+                        <a href="logout.php" class="ml-4 text-gray-600 hover:text-gray-900">Sign Out</a>
+                    </div>
                 </div>
             </div>
         </div>
@@ -63,8 +91,8 @@ $isConnected = !empty($user['stripe_connect_id']);
     <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12">
         <!-- Page Header -->
         <div class="mb-8">
-            <h2 class="text-3xl font-light mb-2">Transaction History</h2>
-            <p class="text-gray-600">View all paid retainers and payout status</p>
+            <h2 class="text-4xl font-light mb-4">Transaction History</h2>
+            <p class="text-xl text-gray-600">View all paid retainers and payout status</p>
         </div>
 
         <!-- Stripe Connect Status -->
@@ -77,9 +105,32 @@ $isConnected = !empty($user['stripe_connect_id']);
                 <a href="connect-stripe.php" class="px-4 py-2 bg-yellow-600 text-white rounded hover:bg-yellow-700 font-medium whitespace-nowrap ml-4">Connect Now</a>
             </div>
         <?php else: ?>
-            <div class="bg-green-50 border border-green-200 rounded-lg p-4 mb-8">
-                <p class="text-green-900 font-medium">✓ Stripe Connected & Active</p>
-                <p class="text-green-800 text-sm">Payouts are transferred to your Stripe account</p>
+            <div class="bg-white border rounded-lg p-4 mb-8">
+                <div class="flex items-center gap-3">
+                    <div class="px-3 py-1 rounded-full text-sm font-semibold <?php echo $statusBadge['class']; ?>">
+                        <?php echo $statusBadge['badge']; ?>
+                    </div>
+                    <div>
+                        <p class="font-medium text-gray-900">
+                            <?php 
+                            if ($stripeStatus === 'connected') {
+                                echo '✓ Stripe Connected & Active';
+                            } else {
+                                echo htmlspecialchars($verifier->getStatusMessage($stripeStatus));
+                            }
+                            ?>
+                        </p>
+                        <?php if ($stripeStatus === 'pending_review'): ?>
+                            <p class="text-sm text-yellow-700">Your account is under review (3-5 business days)</p>
+                        <?php elseif ($stripeStatus === 'restricted'): ?>
+                            <p class="text-sm text-red-700"><a href="https://dashboard.stripe.com/account/verification" target="_blank" class="underline font-semibold">View restrictions in Stripe dashboard</a></p>
+                        <?php elseif ($stripeStatus !== 'connected'): ?>
+                            <p class="text-sm text-gray-600">Payouts are transferred to your Stripe account</p>
+                        <?php else: ?>
+                            <p class="text-sm text-green-700">Payouts are transferred to your Stripe account</p>
+                        <?php endif; ?>
+                    </div>
+                </div>
             </div>
         <?php endif; ?>
 

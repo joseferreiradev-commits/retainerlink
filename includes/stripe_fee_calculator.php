@@ -8,8 +8,8 @@
  * We use Stripe's published fee structure, which is guaranteed and standard
  * across all integrations. If Stripe changes their fees, this file must be updated.
  * 
- * Last verified: 2024-11-17 (Stripe documentation: https://stripe.com/pricing)
- * Current fee structure: 2.9% + $0.30 per card transaction (US)
+ * Last verified: 2025-11-28 (Stripe documentation: https://stripe.com/pricing)
+ * Current fee structure: 3% + $0.30 per card transaction (US)
  * 
  * @source https://stripe.com/pricing
  * @source https://stripe.com/docs/charges/payments
@@ -19,9 +19,9 @@ class StripeFeeCalculator {
     
     /**
      * Stripe's published fee percentage for US card transactions
-     * @var float 2.9% = 0.029
+     * @var float 3% = 0.03
      */
-    const STRIPE_PERCENTAGE = 0.029;
+    const STRIPE_PERCENTAGE = 0.03;
     
     /**
      * Stripe's published fixed fee per transaction (in cents)
@@ -32,8 +32,8 @@ class StripeFeeCalculator {
     /**
      * Calculate the processing fee Stripe will charge for a given amount
      * 
-     * Formula: (amount * 2.9%) + $0.30
-     * Example: $5000 → ($5000 * 0.029) + 30 = $145 + 30 = $175
+     * Formula: (amount * 3%) + $0.30
+     * Example: $5000 → ($5000 * 0.03) + 30 = $150 + 30 = $180
      * 
      * @param int $amountCents The amount in cents
      * @return int The processing fee in cents, rounded
@@ -96,7 +96,7 @@ class StripeFeeCalculator {
         $breakdown = self::getFeeBreakdown($amountCents);
         
         return sprintf(
-            "Retainer: %s | Stripe Fee (2.9%% + $0.30): %s | Total: %s",
+            "Retainer: %s | Stripe Fee (3% + $0.30): %s | Total: %s",
             formatCurrency($breakdown['retainer_cents']),
             formatCurrency($breakdown['stripe_fee_cents']),
             formatCurrency($breakdown['total_cents'])

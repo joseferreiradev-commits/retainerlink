@@ -108,25 +108,36 @@ $csrfToken = generateCSRFToken();
         <!-- Main Card -->
         <div class="glass-effect rounded-2xl shadow-2xl overflow-hidden">
             <!-- Tab Headers -->
-            <div class="flex border-b border-gray-200">
+            <div class="flex border-b border-gray-200" role="tablist">
                 <button
+                    type="button"
+                    role="tab"
+                    aria-selected="<?php echo $activeTab === 'login' ? 'true' : 'false'; ?>"
+                    aria-controls="login-content"
                     onclick="switchTab('login')"
                     id="login-tab"
-                    class="flex-1 py-4 px-6 font-medium text-center transition-all <?php echo $activeTab === 'login' ? 'text-gray-900 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-700'; ?>">
+                    class="flex-1 py-4 px-6 font-medium text-center transition-all focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-inset <?php echo $activeTab === 'login' ? 'text-gray-900 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-700'; ?>">
                     Sign In
                 </button>
                 <button
+                    type="button"
+                    role="tab"
+                    aria-selected="<?php echo $activeTab === 'register' ? 'true' : 'false'; ?>"
+                    aria-controls="register-content"
                     onclick="switchTab('register')"
                     id="register-tab"
-                    class="flex-1 py-4 px-6 font-medium text-center transition-all <?php echo $activeTab === 'register' ? 'text-gray-900 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-700'; ?>">
+                    class="flex-1 py-4 px-6 font-medium text-center transition-all focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-inset <?php echo $activeTab === 'register' ? 'text-gray-900 border-b-2 border-purple-600' : 'text-gray-500 hover:text-gray-700'; ?>">
                     Get Started
                 </button>
             </div>
 
             <!-- Error Message -->
             <?php if ($error): ?>
-                <div class="mx-6 mt-6 p-4 bg-red-50 border border-red-200 rounded-lg">
-                    <p class="text-red-700 text-sm font-medium"><?php echo htmlspecialchars($error); ?></p>
+                <div class="mx-6 mt-6 p-4 bg-red-50 border border-red-200 rounded-lg" role="alert" aria-live="assertive" aria-atomic="true">
+                    <div class="flex items-start gap-3">
+                        <svg class="w-5 h-5 text-red-600 flex-shrink-0 mt-0.5" fill="currentColor" viewBox="0 0 20 20" aria-hidden="true"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8.707 7.293a1 1 0 00-1.414 1.414L8.586 10l-1.293 1.293a1 1 0 101.414 1.414L10 11.414l1.293 1.293a1 1 0 001.414-1.414L11.414 10l1.293-1.293a1 1 0 00-1.414-1.414L10 8.586 8.707 7.293z" clip-rule="evenodd"/></svg>
+                        <p class="text-red-700 text-sm font-medium"><?php echo htmlspecialchars($error); ?></p>
+                    </div>
                 </div>
             <?php endif; ?>
 
@@ -138,97 +149,125 @@ $csrfToken = generateCSRFToken();
             <?php endif; ?>
 
             <!-- Login Tab -->
-            <div id="login-content" class="p-8 <?php echo $activeTab === 'login' ? '' : 'hidden'; ?>">
-                <form method="POST" class="space-y-5">
+            <div id="login-content" role="tabpanel" aria-labelledby="login-tab" class="p-8 <?php echo $activeTab === 'login' ? '' : 'hidden'; ?>">
+                <form method="POST" class="space-y-5" novalidate>
                     <input type="hidden" name="csrf_token" value="<?php echo $csrfToken; ?>">
                     <input type="hidden" name="login" value="1">
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
+                        <label for="login-email" class="block text-sm font-medium text-gray-700 mb-2">Email Address <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="email"
+                            id="login-email"
                             name="email"
                             required
                             placeholder="you@example.com"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="login-email-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="login-email-help" class="text-xs text-gray-500 mt-1">Enter a valid email address</p>
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Password</label>
+                        <label for="login-password" class="block text-sm font-medium text-gray-700 mb-2">Password <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="password"
+                            id="login-password"
                             name="password"
                             required
                             placeholder="••••••••"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="login-password-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="login-password-help" class="text-xs text-gray-500 mt-1">Your account password</p>
                     </div>
 
                     <button
                         type="submit"
-                        class="w-full py-3 px-4 bg-gradient-to-r from-purple-600 to-purple-700 text-white font-medium rounded-lg hover:shadow-lg transition-all text-lg">
+                        class="w-full py-3 px-4 bg-gradient-to-r from-purple-600 to-purple-700 text-white font-medium rounded-lg hover:shadow-lg transition-all text-lg focus:outline-none focus:ring-2 focus:ring-purple-400 focus:ring-offset-2"
+                        style="text-shadow: 0 1px 2px rgba(0,0,0,0.2);">
                         Sign In
                     </button>
+
+                    <div class="text-center pt-4 border-t border-gray-200">
+                        <a href="password-reset-request.php" class="text-sm text-purple-600 hover:text-purple-700 font-medium">
+                            Forgot Password?
+                        </a>
+                    </div>
                 </form>
             </div>
 
             <!-- Register Tab -->
-            <div id="register-content" class="p-8 <?php echo $activeTab === 'register' ? '' : 'hidden'; ?>">
-                <form method="POST" class="space-y-4">
+            <div id="register-content" role="tabpanel" aria-labelledby="register-tab" class="p-8 <?php echo $activeTab === 'register' ? '' : 'hidden'; ?>">
+                <form method="POST" class="space-y-4" novalidate>
                     <input type="hidden" name="csrf_token" value="<?php echo $csrfToken; ?>">
                     <input type="hidden" name="register" value="1">
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Full Name</label>
+                        <label for="reg-name" class="block text-sm font-medium text-gray-700 mb-2">Full Name <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="text"
+                            id="reg-name"
                             name="name"
                             required
                             placeholder="John Doe"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="reg-name-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="reg-name-help" class="text-xs text-gray-500 mt-1">Your full legal name</p>
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Company Name (Optional)</label>
+                        <label for="reg-company" class="block text-sm font-medium text-gray-700 mb-2">Company Name</label>
                         <input
                             type="text"
+                            id="reg-company"
                             name="company"
                             placeholder="Your Consulting Firm"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="reg-company-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="reg-company-help" class="text-xs text-gray-500 mt-1">Optional - your business name</p>
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Email Address</label>
+                        <label for="reg-email" class="block text-sm font-medium text-gray-700 mb-2">Email Address <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="email"
+                            id="reg-email"
                             name="reg_email"
                             required
                             placeholder="you@example.com"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="reg-email-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="reg-email-help" class="text-xs text-gray-500 mt-1">We'll use this to send payment updates</p>
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Password</label>
+                        <label for="reg-password" class="block text-sm font-medium text-gray-700 mb-2">Password <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="password"
+                            id="reg-password"
                             name="reg_password"
                             required
                             placeholder="At least 8 characters"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="reg-password-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="reg-password-help" class="text-xs text-gray-500 mt-1">Minimum 8 characters, mix of letters and numbers recommended</p>
                     </div>
 
                     <div>
-                        <label class="block text-sm font-medium text-gray-700 mb-2">Confirm Password</label>
+                        <label for="reg-password-confirm" class="block text-sm font-medium text-gray-700 mb-2">Confirm Password <span class="text-red-600" aria-label="required">*</span></label>
                         <input
                             type="password"
+                            id="reg-password-confirm"
                             name="reg_password_confirm"
                             required
                             placeholder="Confirm your password"
-                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                            aria-describedby="reg-password-confirm-help"
+                            class="w-full px-4 py-3 rounded-lg border border-gray-300 placeholder-gray-400 transition-all focus:outline-none focus:border-purple-500 focus:ring-2 focus:ring-purple-200">
+                        <p id="reg-password-confirm-help" class="text-xs text-gray-500 mt-1">Must match password above</p>
                     </div>
 
                     <button
                         type="submit"
-                    <button type="submit" class="w-full py-3 px-4 bg-gradient-to-r from-green-600 to-green-700 text-white font-medium rounded-lg hover:shadow-lg transition-all text-lg">
+                        class="w-full py-3 px-4 bg-gradient-to-r from-green-600 to-green-700 text-white font-medium rounded-lg hover:shadow-lg transition-all text-lg focus:outline-none focus:ring-2 focus:ring-green-400 focus:ring-offset-2" style="text-shadow: 0 1px 2px rgba(0,0,0,0.2);">
                         Get Paid Instantly
                     </button>
                 </form>
@@ -251,19 +290,53 @@ $csrfToken = generateCSRFToken();
             if (tab === 'login') {
                 loginContent.classList.remove('hidden');
                 registerContent.classList.add('hidden');
+                loginTab.setAttribute('aria-selected', 'true');
+                registerTab.setAttribute('aria-selected', 'false');
                 loginTab.classList.remove('text-gray-500', 'hover:text-gray-700');
                 loginTab.classList.add('text-gray-900', 'border-b-2', 'border-purple-600');
                 registerTab.classList.remove('text-gray-900', 'border-b-2', 'border-purple-600');
                 registerTab.classList.add('text-gray-500', 'hover:text-gray-700');
+                loginTab.focus();
             } else {
                 registerContent.classList.remove('hidden');
                 loginContent.classList.add('hidden');
+                registerTab.setAttribute('aria-selected', 'true');
+                loginTab.setAttribute('aria-selected', 'false');
                 registerTab.classList.remove('text-gray-500', 'hover:text-gray-700');
                 registerTab.classList.add('text-gray-900', 'border-b-2', 'border-purple-600');
                 loginTab.classList.remove('text-gray-900', 'border-b-2', 'border-purple-600');
                 loginTab.classList.add('text-gray-500', 'hover:text-gray-700');
+                registerTab.focus();
             }
         }
+
+        // Keyboard navigation for tabs (arrow keys)
+        document.querySelectorAll('[role="tab"]').forEach(tab => {
+            tab.addEventListener('keydown', (e) => {
+                let targetTab = null;
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                    targetTab = tab.nextElementSibling;
+                    if (!targetTab) {
+                        targetTab = tab.parentElement.firstElementChild;
+                    }
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                    targetTab = tab.previousElementSibling;
+                    if (!targetTab) {
+                        targetTab = tab.parentElement.lastElementChild;
+                    }
+                } else if (e.key === 'Home') {
+                    targetTab = tab.parentElement.firstElementChild;
+                } else if (e.key === 'End') {
+                    targetTab = tab.parentElement.lastElementChild;
+                }
+                
+                if (targetTab && targetTab.hasAttribute('role') && targetTab.getAttribute('role') === 'tab') {
+                    e.preventDefault();
+                    const tabName = targetTab.id === 'login-tab' ? 'login' : 'register';
+                    switchTab(tabName);
+                }
+            });
+        });
     </script>
 </body>
 </html>

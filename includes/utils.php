@@ -55,17 +55,30 @@ function verifyCSRFToken($token) {
     return isset($_SESSION['csrf_token']) && hash_equals($_SESSION['csrf_token'], $token ?? '');
 }
 
-// Log errors
+// Log errors (backward compatible wrapper for Logger class)
 function logError($message, $context = []) {
-    $logFile = LOGS_PATH . 'error.log';
-    $timestamp = date('Y-m-d H:i:s');
-    $entry = "[$timestamp] $message";
-    
-    if (!empty($context)) {
-        $entry .= ' | ' . json_encode($context);
+    try {
+        if (class_exists('Logger')) {
+            $logger = new Logger();
+            $logger->error($message, $context, Logger::CATEGORY_GENERAL);
+        } else {
+            // Fallback to simple file logging if Logger not available
+            $logFile = LOGS_PATH . 'error.log';
+            $timestamp = date('Y-m-d H:i:s');
+            $entry = "[$timestamp] $message";
+            
+            if (!empty($context)) {
+                $entry .= ' | ' . json_encode($context);
+            }
+            
+            error_log($entry . PHP_EOL, 3, $logFile);
+        }
+    } catch (Exception $e) {
+        // Silent fail - never throw from logging function
+        $logFile = LOGS_PATH . 'error.log';
+        $timestamp = date('Y-m-d H:i:s');
+        error_log("[$timestamp] $message " . json_encode($context) . PHP_EOL, 3, $logFile);
     }
-    
-    error_log($entry . PHP_EOL, 3, $logFile);
 }
 
 // Redirect with message
@@ -186,5 +199,42 @@ function escapeJs($data) {
         return array_map('escapeJs', $data);
     }
     return addslashes(str_replace(["\r", "\n", "\t"], "", htmlspecialchars($data, ENT_QUOTES, 'UTF-8')));
+}
+
+// Get recent errors (admin dashboard)
+function getRecentErrors($pdo, $limit = 50, $category = null) {
+    $query = 'SELECT * FROM error_logs';
+    $params = [];
+    
+    if ($category) {
+        $query .= ' WHERE category = ?';
+        $params[] = $category;
+    }
+    
+    $query .= ' ORDER BY created_at DESC LIMIT ?';
+    $params[] = $limit;
+    
+    $stmt = $pdo->prepare($query);
+    $stmt->execute($params);
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+// Get error statistics
+function getErrorStats($pdo, $hoursBack = 24) {
+    $cutoff = date('Y-m-d H:i:s', time() - ($hoursBack * 3600));
+    
+    $query = "SELECT level, COUNT(*) as count FROM error_logs WHERE created_at >= ? GROUP BY level";
+    $stmt = $pdo->prepare($query);
+    $stmt->execute([$cutoff]);
+    
+    return $stmt->fetchAll(PDO::FETCH_ASSOC);
+}
+
+// Clear old error logs
+function clearOldErrorLogs($pdo, $daysOld = 30) {
+    $cutoff = date('Y-m-d H:i:s', time() - ($daysOld * 24 * 3600));
+    
+    $stmt = $pdo->prepare('DELETE FROM error_logs WHERE created_at < ?');
+    return $stmt->execute([$cutoff]);
 }
 ?>

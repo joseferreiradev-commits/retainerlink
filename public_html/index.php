@@ -4,9 +4,9 @@
  * Apple-like simple design with Tailwind CSS
  */
 
-require_once 'config/database.php';
-require_once 'includes/auth.php';
-require_once 'includes/utils.php';
+require_once '../config/database.php';
+require_once '../includes/auth.php';
+require_once '../includes/utils.php';
 
 // Redirect if already logged in
 if (isLoggedIn()) {

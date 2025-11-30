@@ -6,7 +6,7 @@
 
 header('Content-Type: application/json');
 
-require_once 'config/database.php';
+require_once '../config/database.php';
 
 \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
 

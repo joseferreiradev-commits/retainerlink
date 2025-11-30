@@ -5,13 +5,14 @@
  * Apple-like simple design
  */
 
-require_once 'config/database.php';
-require_once 'includes/auth.php';
-require_once 'includes/utils.php';
-require_once 'includes/fpdf_helper.php';
-require_once 'includes/PDFIntegrityChecker.php';
-require_once 'includes/Logger.php';
-require_once 'includes/StripeConnectVerifier.php';
+require_once '../config/database.php';
+require_once '../includes/auth.php';
+require_once '../includes/utils.php';
+require_once '../includes/fpdf_helper.php';
+require_once '../includes/PDFIntegrityChecker.php';
+require_once '../includes/Logger.php';
+require_once '../includes/StripeConnectVerifier.php';
+require_once '../includes/StripeAccountLinkManager.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
@@ -283,6 +284,7 @@ $csrfToken = generateCSRFToken();
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard - RetainerLink</title>
     <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <style>
         body {
             background: #f5f5f7;
@@ -290,6 +292,22 @@ $csrfToken = generateCSRFToken();
         .nav-link.active {
             color: #667eea;
             border-bottom: 2px solid #667eea;
+        }
+        /* Status badge responsive styling */
+        @media (max-width: 768px) {
+            .status-badge {
+                font-size: 0.875rem;
+                padding: 0.5rem 1rem;
+            }
+            .status-badge i {
+                font-size: 1rem;
+            }
+        }
+        /* Ensure status dot is visible on all screen sizes */
+        .status-dot {
+            min-width: 0.5rem;
+            width: 0.5rem;
+            height: 0.5rem;
         }
     </style>
 </head>
@@ -304,7 +322,7 @@ $csrfToken = generateCSRFToken();
                 <div class="flex items-center gap-6">
                     <a href="dashboard.php" class="nav-link active text-gray-700 hover:text-gray-900 font-medium pb-4">Dashboard</a>
                     <a href="earnings.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Transactions</a>
-                    <a href="connect-stripe.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Payouts</a>
+                    <a href="payouts.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4">Payouts</a>
                     <a href="memberships.php" class="nav-link text-gray-600 hover:text-gray-900 font-medium pb-4 <?php echo !$isPremiumUser ? 'bg-yellow-100 text-yellow-700 px-3 py-1 rounded-full' : ''; ?>">
                         <?php echo !$isPremiumUser ? 'Upgrade' : 'Pro'; ?>
                     </a>
@@ -357,7 +375,7 @@ $csrfToken = generateCSRFToken();
         <!-- Stripe Connect Status Banner -->
         <?php 
         // Refresh user data to ensure we have the latest Stripe connection status
-        // (in case they just came back from connect-stripe.php)
+        // (in case they just came back from payouts.php)
         $user = getCurrentUser($pdo);
         if (empty($user['stripe_connect_id'])): ?>
             <div class="mb-8 p-6 bg-blue-50 border border-blue-200 rounded-2xl flex items-center justify-between">
@@ -365,39 +383,272 @@ $csrfToken = generateCSRFToken();
                     <h3 class="text-lg font-medium text-blue-900 mb-1">Connect Your Stripe Account</h3>
                     <p class="text-blue-800">Start receiving payments instantly when attorneys sign your retainers</p>
                 </div>
-                <a href="connect-stripe.php" class="flex-shrink-0 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all">
+                <a href="payouts.php" class="flex-shrink-0 px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all">
                     Connect Now
                 </a>
             </div>
         <?php else: 
-            // Get verification details if available
+            // Get account status using simplified check for Account Link flow
             $verifier = new StripeConnectVerifier();
-            $stripeStatus = $user['stripe_connect_status'] ?? 'not_connected';
-            $statusBadge = $verifier->getStatusBadge($stripeStatus);
-            $statusMessage = $verifier->getStatusMessage($stripeStatus);
+            $accountLinkManager = new StripeAccountLinkManager(STRIPE_SECRET_KEY, $logger);
+            
+            // Check current account status (returns: 'active', 'pending', 'restricted', 'error')
+            $accountStatus = $verifier->getAccountStatus($user['stripe_connect_id']);
+            
+            // Display session messaging from Stripe setup callback
+            $setupCompleted = isset($_SESSION['stripe_setup_completed']) && $_SESSION['stripe_setup_completed'];
+            $setupIncomplete = isset($_SESSION['stripe_setup_incomplete']) && $_SESSION['stripe_setup_incomplete'];
+            
+            if ($setupCompleted) {
+                echo '<div class="mb-6 p-4 bg-green-50 border border-green-200 rounded-lg flex items-start gap-3">';
+                echo '<span class="text-2xl">✅</span>';
+                echo '<div>';
+                echo '<h3 class="font-semibold text-green-900">Great! Your setup is complete.</h3>';
+                echo '<p class="text-sm text-green-700 mt-1">We\'re verifying your account. Check back in a few minutes to see your updated status.</p>';
+                echo '</div>';
+                echo '</div>';
+                unset($_SESSION['stripe_setup_completed']);
+            }
+            
+            if ($setupIncomplete) {
+                echo '<div class="mb-6 p-4 bg-yellow-50 border border-yellow-200 rounded-lg flex items-start gap-3">';
+                echo '<span class="text-2xl">⏳</span>';
+                echo '<div>';
+                echo '<h3 class="font-semibold text-yellow-900">Setup incomplete</h3>';
+                echo '<p class="text-sm text-yellow-700 mt-1">Complete all required fields to activate your account and start receiving payments.</p>';
+                echo '</div>';
+                echo '</div>';
+                unset($_SESSION['stripe_setup_incomplete']);
+            }
+            
+            // Store status in variable for display
+            $statusDisplay = '';
+            $statusColor = '';
+            $showSetupButton = false;
+            $accountLinkUrl = '';
+            $verificationStage = 'unknown'; // 'submission_required', 'under_review', 'active', etc.
+            
+            // Get DETAILED account status to distinguish between "needs to submit" and "waiting for verification"
+            $verifier = new StripeConnectVerifier();
+            $detailedStatus = $verifier->getDetailedAccountStatus($user['stripe_connect_id']);
+            $verificationStage = $detailedStatus['status'];
+            
+            // Map detailed status to simplified status for badge display
+            if ($verificationStage === 'active') {
+                $accountStatus = 'active';
+            } elseif ($verificationStage === 'submission_required') {
+                $accountStatus = 'pending';
+            } elseif ($verificationStage === 'under_review') {
+                $accountStatus = 'pending'; // Still shows as pending, but won't show button
+            } elseif ($verificationStage === 'restricted') {
+                $accountStatus = 'restricted';
+            } else {
+                $accountStatus = 'error';
+            }
+            
+            // Get badge info for display
+            $statusBadgeInfo = $verifier->getStatusBadge(
+                $accountStatus === 'active' ? StripeConnectVerifier::STATUS_CONNECTED :
+                ($accountStatus === 'pending' ? StripeConnectVerifier::STATUS_PENDING_REVIEW :
+                ($accountStatus === 'restricted' ? StripeConnectVerifier::STATUS_RESTRICTED :
+                StripeConnectVerifier::STATUS_VERIFICATION_FAILED))
+            );
+            
+            $statusDisplay = $statusBadgeInfo['badge'];
+            $statusColor = $statusBadgeInfo['class'];
+            $statusIcon = $statusBadgeInfo['icon'] ?? 'fa-circle-question';
+            $statusIconClass = $statusBadgeInfo['iconClass'] ?? 'text-gray-600';
+            $statusDot = $statusBadgeInfo['dotClass'] ?? 'bg-gray-400';
+            
+            // Only show "Complete Setup" button if user still needs to SUBMIT data
+            // Don't show it if they already submitted and are waiting for Stripe review
+            if ($verificationStage === 'submission_required') {
+                $showSetupButton = true;
+            }
+            
+            // Generate Account Link URL only if submission is required
+            if ($showSetupButton) {
+                try {
+                    $returnUrl = APP_URL . '/stripe-setup-callback.php?type=success';
+                    $refreshUrl = APP_URL . '/stripe-setup-callback.php?type=refresh';
+                    $accountLinkUrl = $accountLinkManager->getAccountLinkUrl(
+                        $user['stripe_connect_id'],
+                        $returnUrl,
+                        $refreshUrl
+                    );
+                    
+                    // Log Account Link generation
+                    $logger->info('Account Link generated for expert', Logger::CATEGORY_STRIPE, [
+                        'user_id' => $user['id'],
+                        'stripe_connect_id' => $user['stripe_connect_id'],
+                        'verification_stage' => $verificationStage,
+                        'account_link_url' => $accountLinkUrl
+                    ]);
+                    
+                    // Add to audit trail
+                    logAudit($pdo, $user['id'], 'STRIPE_ACCOUNT_LINK_CREATED', 'users', $user['id']);
+                } catch (Exception $e) {
+                    // Log the error with full context
+                    $logger->error('Failed to generate Account Link', Logger::CATEGORY_STRIPE, [
+                        'user_id' => $user['id'],
+                        'stripe_connect_id' => $user['stripe_connect_id'],
+                        'error_message' => $e->getMessage(),
+                        'error_code' => $e->getCode()
+                    ]);
+                    
+                    // Don't expose API error to user - show generic message
+                    $accountLinkUrl = null;
+                    $statusDisplay = '❓ Status Unknown';
+                    $statusColor = 'bg-gray-100 text-gray-800';
+                }
+            }
         ?>
             <div class="mb-8 p-6 bg-white border rounded-2xl">
                 <div class="flex items-start justify-between">
                     <div>
-                        <div class="flex items-center gap-2 mb-2">
-                            <div class="px-3 py-1 rounded-full text-sm font-semibold <?php echo $statusBadge['class']; ?>">
-                                <?php echo $statusBadge['badge']; ?>
+                        <div class="flex items-center gap-3 mb-4">
+                            <div class="status-badge flex items-center gap-2 px-4 py-2 rounded-full text-sm font-semibold <?php echo $statusColor; ?>">
+                                <i class="fas <?php echo $statusIcon; ?> <?php echo $statusIconClass; ?>"></i>
+                                <span><?php echo $statusDisplay; ?></span>
                             </div>
+                            <div class="status-dot rounded-full <?php echo $statusDot; ?>"></div>
                         </div>
                         <h3 class="text-lg font-medium text-gray-900 mb-1">Stripe Account Status</h3>
-                        <p class="text-gray-600 mb-4"><?php echo htmlspecialchars($statusMessage); ?></p>
                         
-                        <?php if ($stripeStatus === 'pending_review'): ?>
-                            <p class="text-sm text-yellow-700 bg-yellow-50 px-3 py-2 rounded-lg mb-4 border border-yellow-200">
-                                <strong>⏳ Under Review:</strong> Your Stripe account is being reviewed. This typically takes 3-5 business days. Stripe should email you when verification is complete.
-                            </p>
-                        <?php elseif ($stripeStatus === 'restricted'): ?>
-                            <p class="text-sm text-red-700 bg-red-50 px-3 py-2 rounded-lg mb-4 border border-red-200">
-                                <strong>✗ Restricted:</strong> Your Stripe account has limitations. <a href="https://dashboard.stripe.com/account/verification" target="_blank" class="underline font-semibold">Contact Stripe</a> for details.
-                            </p>
+                        <?php if ($accountStatus === 'active'): ?>
+                            <div class="bg-green-50 border border-green-200 rounded-lg p-4 mb-4">
+                                <div class="flex items-start gap-3">
+                                    <i class="fas fa-check-circle text-green-600 mt-0.5 flex-shrink-0 text-lg"></i>
+                                    <div>
+                                        <h4 class="font-semibold text-green-900 mb-1">Your Stripe Account is All Set!</h4>
+                                        <p class="text-sm text-green-800">Your account is fully verified and ready to receive payments. Attorneys can now sign agreements and pay retainers immediately.</p>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php elseif ($accountStatus === 'pending'): ?>
+                            <?php if ($verificationStage === 'submission_required'): ?>
+                                <!-- User needs to complete setup -->
+                                <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
+                                    <div class="flex items-start gap-3">
+                                        <i class="fas fa-tasks text-blue-600 mt-0.5 flex-shrink-0 text-lg"></i>
+                                        <div>
+                                            <h4 class="font-semibold text-blue-900 mb-1">Complete Your Account Setup</h4>
+                                            <p class="text-sm text-blue-800">You have some information to provide before we can verify your account. Click below to complete the remaining steps.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <p class="text-gray-600 mb-4">
+                                    Please complete all required information to activate your account.
+                                    <span class="inline-flex items-center ml-1 cursor-help" title="Stripe reviews your account to ensure compliance. This usually takes 5-15 minutes in our test environment.">
+                                        <i class="fas fa-question-circle text-gray-400 hover:text-gray-600"></i>
+                                    </span>
+                                </p>
+                                <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
+                                    <div class="flex items-start gap-3">
+                                        <i class="fas fa-info-circle text-blue-600 mt-0.5 flex-shrink-0"></i>
+                                        <div>
+                                            <h4 class="font-semibold text-blue-900 mb-2">What information is needed?</h4>
+                                            <p class="text-sm text-blue-800 mb-3">Complete your business information, contact details, and banking information so we can verify your account.</p>
+                                            <p class="text-xs text-blue-700"><strong>Timeline:</strong> Setup takes about 5-10 minutes. After submission, verification typically takes 5-15 minutes in sandbox or 1-3 business days in production.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <?php if ($accountLinkUrl): ?>
+                                    <a href="<?php echo htmlspecialchars($accountLinkUrl); ?>" class="inline-block px-6 py-2 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all flex items-center gap-2">
+                                        <i class="fas fa-arrow-right"></i>
+                                        Complete Your Stripe Setup
+                                    </a>
+                                <?php endif; ?>
+                            <?php elseif ($verificationStage === 'under_review'): ?>
+                                <!-- User submitted, waiting for Stripe -->
+                                <p class="text-gray-600 mb-4">
+                                    Your account is being verified by Stripe. No further action is needed.
+                                    <span class="inline-flex items-center ml-1 cursor-help" title="Stripe is reviewing your information to comply with payment regulations.">
+                                        <i class="fas fa-question-circle text-gray-400 hover:text-gray-600"></i>
+                                    </span>
+                                </p>
+                                <div class="bg-amber-50 border border-amber-200 rounded-lg p-4 mb-4">
+                                    <div class="flex items-start gap-3">
+                                        <i class="fas fa-hourglass-end text-amber-600 mt-0.5 flex-shrink-0 text-lg animate-pulse"></i>
+                                        <div>
+                                            <h4 class="font-semibold text-amber-900 mb-1">Your Account is Being Verified</h4>
+                                            <p class="text-sm text-amber-800">Great! You've submitted all required information. Stripe is now reviewing your account. Check back shortly to see if you're ready to receive payments.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                                <div class="bg-blue-50 border border-blue-200 rounded-lg p-4 mb-4">
+                                    <div class="flex items-start gap-3">
+                                        <i class="fas fa-info-circle text-blue-600 mt-0.5 flex-shrink-0"></i>
+                                        <div>
+                                            <h4 class="font-semibold text-blue-900 mb-2">What's happening now?</h4>
+                                            <p class="text-sm text-blue-800 mb-3">Stripe is reviewing your information to comply with payment regulations. No further action is needed from you right now.</p>
+                                            <p class="text-xs text-blue-700"><strong>Timeline:</strong> Usually 5-15 minutes in sandbox. In production, typically 1-3 business days. We'll notify you when verification is complete.</p>
+                                        </div>
+                                    </div>
+                                </div>
+                            <?php endif; ?>
+                            
+                            <!-- Collapsible "What's Required?" Section -->
+                            <div class="mt-4">
+                                <button type="button" onclick="toggleSetupRequirements(this)" class="flex items-center gap-2 text-sm text-gray-600 hover:text-gray-900 font-medium">
+                                    <span class="text-lg">▼</span>
+                                    <span>What's required for verification?</span>
+                                </button>
+                                <div class="setup-requirements hidden mt-3 p-4 bg-blue-50 rounded-lg border border-blue-200">
+                                    <ul class="space-y-2 text-sm text-gray-700">
+                                        <li class="flex items-start gap-2">
+                                            <span class="text-blue-600 font-bold mt-0.5">✓</span>
+                                            <span><strong>Business Information:</strong> Company name, address, and business type</span>
+                                        </li>
+                                        <li class="flex items-start gap-2">
+                                            <span class="text-blue-600 font-bold mt-0.5">✓</span>
+                                            <span><strong>Contact Details:</strong> Email, phone number, and website (if applicable)</span>
+                                        </li>
+                                        <li class="flex items-start gap-2">
+                                            <span class="text-blue-600 font-bold mt-0.5">✓</span>
+                                            <span><strong>Bank Account:</strong> For receiving payouts (5-10 minutes to add)</span>
+                                        </li>
+                                        <li class="flex items-start gap-2">
+                                            <span class="text-blue-600 font-bold mt-0.5">✓</span>
+                                            <span><strong>Verification Documents:</strong> Stripe may request ID or other documents (3-5 business days typical)</span>
+                                        </li>
+                                    </ul>
+                                    <p class="text-xs text-gray-600 mt-3 leading-relaxed">
+                                        You can complete setup step-by-step. Stripe will guide you through each requirement on their secure form.
+                                    </p>
+                                </div>
+                            </div>
+                        <?php elseif ($accountStatus === 'restricted'): ?>
+                            <div class="bg-red-50 border border-red-200 rounded-lg p-4 mb-4">
+                                <div class="flex items-start gap-3">
+                                    <i class="fas fa-exclamation-circle text-red-600 mt-0.5 flex-shrink-0 text-lg"></i>
+                                    <div>
+                                        <h4 class="font-semibold text-red-900 mb-1">Your Account Needs Attention</h4>
+                                        <p class="text-sm text-red-800 mb-3">Your Stripe account has restrictions that prevent receiving payments. Contact our support team or Stripe support for assistance.</p>
+                                        <a href="https://dashboard.stripe.com/account/verification" target="_blank" class="inline-flex items-center gap-2 text-sm font-semibold text-red-700 hover:text-red-900 underline">
+                                            <i class="fas fa-external-link-alt"></i>
+                                            View Stripe Dashboard
+                                        </a>
+                                    </div>
+                                </div>
+                            </div>
+                        <?php else: ?>
+                            <div class="bg-slate-50 border border-slate-200 rounded-lg p-4 mb-4">
+                                <div class="flex items-start gap-3">
+                                    <i class="fas fa-circle-question text-slate-600 mt-0.5 flex-shrink-0 text-lg"></i>
+                                    <div>
+                                        <h4 class="font-semibold text-slate-900 mb-1">We Couldn't Check Your Account Status</h4>
+                                        <p class="text-sm text-slate-800 mb-3">There was a temporary issue retrieving your account information. Please refresh the page to try again.</p>
+                                        <button onclick="location.reload()" class="inline-flex items-center gap-2 text-sm font-semibold text-blue-600 hover:text-blue-800">
+                                            <i class="fas fa-sync-alt"></i>
+                                            Refresh Page
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
                         <?php endif; ?>
                     </div>
-                    <a href="connect-stripe.php" class="flex-shrink-0 text-gray-600 hover:text-gray-900 font-medium underline">
+                    <a href="payouts.php" class="flex-shrink-0 text-gray-600 hover:text-gray-900 font-medium underline">
                         Manage
                     </a>
                 </div>
@@ -764,6 +1015,14 @@ $csrfToken = generateCSRFToken();
                 document.body.appendChild(form);
                 form.submit();
             }
+        }
+
+        // Toggle collapsible "What's Required?" section
+        function toggleSetupRequirements(button) {
+            const requirements = button.closest('div').querySelector('.setup-requirements');
+            const arrow = button.querySelector('span:first-child');
+            requirements.classList.toggle('hidden');
+            arrow.textContent = requirements.classList.contains('hidden') ? '▼' : '▲';
         }
     </script>
 </body>

@@ -9,3 +9,31 @@
 [2025-11-28 20:05:21] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
 [2025-11-28 20:08:48] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
 [2025-11-28 20:08:51] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-29 14:23:08] [INFO] [stripe] Stripe Connect account verified: pending_review | Context: {"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","charges_enabled":false,"transfers_enabled":false,"payouts_enabled":false,"bank_account_linked":true,"restrictions":{"pending_verification":["business_profile.product_description","business_profile.support_phone","business_profile.url","external_account","tos_acceptance.date","tos_acceptance.ip"],"eventually_due":["business_profile.product_description","business_profile.support_phone","business_profile.url","external_account","tos_acceptance.date","tos_acceptance.ip"],"past_due":["business_profile.product_description","business_profile.support_phone","business_profile.url","external_account","tos_acceptance.date","tos_acceptance.ip"]}}
+[2025-11-29 14:23:08] [INFO] [stripe] Stripe Connect account verified after OAuth | Context: {"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","status":"pending_review"}
+[2025-11-30 00:08:40] [INFO] [Array] Account Link created
+Failed to write to error_logs table: SQLSTATE[23000]: Integrity constraint violation: 4025 CONSTRAINT `error_logs.context` failed for `retainerlink`.`error_logs`
+[2025-11-30 00:08:40] [INFO] [stripe_account_link] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","account_status_before":"pending","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/mqY8seFBHhza"}
+[2025-11-30 00:10:30] [INFO] [stripe] Account Link created | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","link_expires_at":1764479729}
+[2025-11-30 00:10:30] [INFO] [stripe_account_link] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","account_status_before":"pending","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/vk5qSrd60xDb"}
+[2025-11-30 00:16:44] [INFO] [stripe] Account status checked | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","charges_enabled":false,"payouts_enabled":false}
+[2025-11-30 00:16:44] [INFO] [stripe_setup_return] Expert returned from Stripe Account Link onboarding | Context: {"user_id":1,"return_type":"success","account_status_after":"pending","page_title":"Setup Incomplete"}
+[2025-11-30 00:17:14] [INFO] [stripe] Account Link created | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","link_expires_at":1764480134}
+[2025-11-30 00:17:14] [INFO] [stripe_account_link] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","account_status_before":"pending","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/7BYVKBo7exLr"}
+[2025-11-30 00:17:54] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-30 00:18:40] [INFO] [stripe] Account status checked | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","charges_enabled":false,"payouts_enabled":false}
+[2025-11-30 00:18:40] [INFO] [stripe_setup_return] Expert returned from Stripe Account Link onboarding | Context: {"user_id":1,"return_type":"success","account_status_after":"pending","page_title":"Setup Incomplete"}
+[2025-11-30 00:18:46] [INFO] [stripe] Account Link created | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","link_expires_at":1764480226}
+[2025-11-30 00:18:46] [INFO] [stripe_account_link] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","account_status_before":"pending","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/zCOmfUffdhD9"}
+[2025-11-30 00:24:45] [INFO] [stripe] Account Link created | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","link_expires_at":1764480585}
+[2025-11-30 00:24:45] [INFO] [stripe] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","verification_stage":"submission_required","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/n2h058ArjWfh"}
+[2025-11-30 00:27:01] [INFO] [stripe] Account status checked | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","charges_enabled":false,"payouts_enabled":false}
+[2025-11-30 00:27:01] [INFO] [stripe_setup_return] Expert returned from Stripe Account Link onboarding | Context: {"user_id":1,"return_type":"success","account_status_after":"pending","page_title":"Setup Incomplete"}
+[2025-11-30 00:28:22] [INFO] [stripe] Account Link created | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","link_expires_at":1764480802}
+[2025-11-30 00:28:22] [INFO] [stripe] Account Link generated for expert | Context: {"user_id":1,"stripe_connect_id":"acct_1SYtjZD2TD7cldcj","verification_stage":"submission_required","account_link_url":"https:\/\/connect.stripe.com\/setup\/s\/acct_1SYtjZD2TD7cldcj\/tNe90Sacb2tn"}
+[2025-11-30 00:34:59] [INFO] [stripe] Account status checked | Context: {"stripe_account_id":"acct_1SYtjZD2TD7cldcj","charges_enabled":false,"payouts_enabled":false}
+[2025-11-30 00:34:59] [INFO] [stripe_setup_return] Expert returned from Stripe Account Link onboarding | Context: {"user_id":1,"return_type":"success","account_status_after":"pending","page_title":"Setup Incomplete"}
+[2025-11-30 00:41:19] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-30 00:41:27] [ERROR] [pdf] PDF path not set in database | Context: {"link_id":"62C68410","retainer_id":4}
+[2025-11-30 00:42:00] [INFO] [payment] Payment attempt recorded | Context: {"link_id":"62C68410","ip_address":"::1","attempt_number":1,"max_allowed":3}
+[2025-11-30 00:42:02] [ERROR] [general] Payment processed successfully | Context: {"link_id":"62C68410","charge_id":"ch_3SZ3OXRZIlvPyBdx1sbovlfW","amount":100000}

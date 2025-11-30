@@ -4,11 +4,11 @@
  * Professional bank-grade design
  */
 
-require_once 'config/database.php';
-require_once 'includes/utils.php';
-require_once 'includes/PDFIntegrityChecker.php';
-require_once 'includes/Logger.php';
-require_once 'includes/StripeConnectVerifier.php';
+require_once '../config/database.php';
+require_once '../includes/utils.php';
+require_once '../includes/PDFIntegrityChecker.php';
+require_once '../includes/Logger.php';
+require_once '../includes/StripeConnectVerifier.php';
 
 $logger = new Logger($pdo);
 $pdfChecker = new PDFIntegrityChecker($logger);
@@ -85,7 +85,40 @@ $expertUser = $stmt->fetch();
 $isFreeTier = ($expertUser['membership_tier'] === 'free');
 $expertConnected = !empty($expertUser['stripe_connect_id']);
 $expertStripeStatus = $expertUser['stripe_connect_status'] ?? 'not_connected';
-$expertReady = ($expertConnected && $expertStripeStatus === 'connected');
+
+// SECURITY CHECK: Free tier users can only have 1 PAID retainer
+// Only enforce this check for UNPAID retainers - once paid, attorney can always access
+if ($isFreeTier && $retainer['status'] !== 'paid') {
+    $stmt = $pdo->prepare('SELECT COUNT(*) as count FROM retainers WHERE user_id = ? AND status = "paid" AND id != ?');
+    $stmt->execute([$retainer['user_id'], $retainer['id']]);
+    $paidRetainers = $stmt->fetch()['count'];
+    
+    if ($paidRetainers > 0) {
+        // This free tier user already has a paid retainer - they must have been premium when accepting it
+        // Block payment to enforce the 1 paid retainer limit for free users
+        die('<html><head><title>Access Denied</title><style>body{font-family:system-ui;background:#f3f4f6;padding:2rem}div{max-width:600px;margin:0 auto;background:white;padding:2rem;border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,0.1)}</style></head><body><div><h1 style="color:#dc2626">Access Denied</h1><p>This expert is on the free plan, which allows only 1 paid retainer. Since they already have a paid retainer, this agreement cannot be paid.</p><p style="color:#666;font-size:14px">Free plan users can create multiple draft retainers, but can only accept payment for 1. To accept payments for multiple clients, please upgrade to Pro.</p></div></body></html>');
+    }
+}
+
+// Check actual Stripe account status using Account Link flow
+$expertAccountStatus = 'error';
+if ($expertConnected) {
+    try {
+        $expertAccountStatus = $verifier->getAccountStatus($expertUser['stripe_connect_id']);
+    } catch (Exception $e) {
+        // Log the error but don't expose it to user
+        $logger->error('Failed to check expert account status on payment page', 'stripe_status_check_error', [
+            'retainer_id' => $retainer['id'],
+            'expert_id' => $retainer['user_id'],
+            'stripe_connect_id' => $expertUser['stripe_connect_id'],
+            'error_message' => $e->getMessage()
+        ]);
+        
+        // Default to error status - err on side of caution
+        $expertAccountStatus = 'error';
+    }
+}
+$expertReady = ($expertConnected && $expertAccountStatus === 'active');
 
 // Calculate payment processing & handling fee
 // Formula: (retainer * 3%) + $0.30
@@ -111,6 +144,7 @@ $csrfToken = generateCSRFToken();
     <script src="https://cdn.tailwindcss.com"></script>
     <script src="https://js.stripe.com/v3/"></script>
     <script src="https://cdn.jsdelivr.net/npm/signature_pad@4.1.5/dist/signature_pad.umd.min.js"></script>
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     <style>
         body {
             background: #0f172a;
@@ -166,15 +200,28 @@ $csrfToken = generateCSRFToken();
                 </div>
                 
                 <!-- Download Signed PDF -->
-                <?php if (!empty($retainer['signed_pdf_path']) && file_exists($retainer['signed_pdf_path'])): ?>
+                <?php 
+                $downloadUrl = null;
+                $downloadLabel = 'Download PDF';
+                
+                // Prefer signed PDF if available, fallback to unsigned
+                if (!empty($retainer['signed_pdf_path']) && file_exists($retainer['signed_pdf_path'])) {
+                    $downloadUrl = 'download.php?id=' . urlencode($linkId) . '&type=signed';
+                    $downloadLabel = 'Download Signed PDF';
+                } elseif (!empty($retainer['unsigned_pdf_path']) && file_exists($retainer['unsigned_pdf_path'])) {
+                    $downloadUrl = 'download.php?id=' . urlencode($linkId) . '&type=unsigned';
+                    $downloadLabel = 'Download Retainer Agreement';
+                }
+                
+                if ($downloadUrl):
+                ?>
                 <div class="mb-8">
-                    <a href="<?php echo htmlspecialchars('/retainerlink/storage/pdfs/signed/' . basename($retainer['signed_pdf_path'])); ?>" 
-                       download 
+                    <a href="<?php echo htmlspecialchars($downloadUrl); ?>" 
                        class="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 text-white rounded-lg hover:bg-blue-700 font-medium transition-all">
                         <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/>
                         </svg>
-                        Download Signed PDF
+                        <?php echo $downloadLabel; ?>
                     </a>
                 </div>
                 <?php endif; ?>
@@ -209,8 +256,21 @@ $csrfToken = generateCSRFToken();
                             <path fill-rule="evenodd" d="M18 5v8a2 2 0 01-2 2h-5l-5 4v-4H4a2 2 0 01-2-2V5a2 2 0 012-2h12a2 2 0 012 2zm-11-1a1 1 0 11-2 0 1 1 0 012 0zm3 0a1 1 0 11-2 0 1 1 0 012 0zm3 0a1 1 0 11-2 0 1 1 0 012 0z" clip-rule="evenodd"/>
                         </svg>
                         <div>
-                            <h3 class="text-base font-semibold text-blue-900 mb-2">Payment Not Available</h3>
-                            <p class="text-blue-800 text-sm">The legal professional hasn't completed their account setup yet. Please ask them to finalize their payment account settings before you can proceed with payment.</p>
+                            <h3 class="text-base font-semibold text-blue-900 mb-2">Expert's Payment Account Not Ready</h3>
+                            <p class="text-blue-800 text-sm">The legal professional's Stripe account is still being set up. Once they complete their account verification on their dashboard, you'll be able to process this payment.</p>
+                        </div>
+                    </div>
+                </div>
+                <?php elseif ($expertConnected && $expertReady): ?>
+                <!-- SUCCESS: Expert account is now active and ready for payment -->
+                <div class="mb-8 p-6 bg-green-50 border-2 border-green-300 rounded-2xl">
+                    <div class="flex items-start gap-4">
+                        <svg class="w-6 h-6 text-green-600 flex-shrink-0 mt-1" fill="currentColor" viewBox="0 0 20 20">
+                            <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zm3.707-9.293a1 1 0 00-1.414-1.414L9 10.586 7.707 9.293a1 1 0 00-1.414 1.414l2 2a1 1 0 001.414 0l4-4z" clip-rule="evenodd"/>
+                        </svg>
+                        <div>
+                            <h3 class="text-base font-semibold text-green-900 mb-1">✓ Ready for Payment</h3>
+                            <p class="text-green-800 text-sm">The legal professional's Stripe account is now fully verified. You can proceed with signing and payment.</p>
                         </div>
                     </div>
                 </div>

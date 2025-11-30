@@ -23,7 +23,7 @@ function getCurrentUser($pdo) {
         return null;
     }
     
-    $stmt = $pdo->prepare('SELECT id, email, name, company_name, phone, role, membership_tier, stripe_customer_id, stripe_connect_id, stripe_connect_status, stripe_verification_checked, retainers_count, total_earnings_cents, created_at FROM users WHERE id = ?');
+    $stmt = $pdo->prepare('SELECT id, email, name, company_name, phone, role, membership_tier, stripe_customer_id, stripe_connect_id, stripe_connect_status, stripe_verification_checked, retainers_count, total_earnings_cents, is_admin, created_at FROM users WHERE id = ?');
     $stmt->execute([$_SESSION['user_id']]);
     return $stmt->fetch();
 }

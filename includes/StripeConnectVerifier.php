@@ -212,25 +212,355 @@ class StripeConnectVerifier {
     }
     
     /**
-     * Get human-readable status for display
+     * Get human-readable status for display with Font Awesome icons
+     * 
+     * Returns array with:
+     * - 'badge': Text with icon for display
+     * - 'class': Tailwind classes for styling
+     * - 'icon': Font Awesome icon class (fa-circle-check, fa-hourglass, fa-circle-exclamation, fa-circle-question)
      */
     public function getStatusBadge($status) {
         switch ($status) {
             case self::STATUS_CONNECTED:
-                return ['badge' => '✓ Active', 'class' => 'bg-green-100 text-green-800'];
+                return [
+                    'badge' => 'Account Active',
+                    'class' => 'bg-gradient-to-r from-green-50 to-emerald-50 text-green-800 border border-green-300 shadow-sm',
+                    'icon' => 'fa-circle-check',
+                    'iconClass' => 'text-green-600',
+                    'dotClass' => 'bg-green-500'
+                ];
                 
             case self::STATUS_PENDING_REVIEW:
-                return ['badge' => '⏳ Pending Review', 'class' => 'bg-yellow-100 text-yellow-800'];
+                return [
+                    'badge' => 'Setup Required',
+                    'class' => 'bg-gradient-to-r from-yellow-50 to-amber-50 text-yellow-800 border border-yellow-300 shadow-sm',
+                    'icon' => 'fa-hourglass-end',
+                    'iconClass' => 'text-yellow-600 animate-pulse',
+                    'dotClass' => 'bg-yellow-500 animate-pulse'
+                ];
                 
             case self::STATUS_RESTRICTED:
-                return ['badge' => '✗ Restricted', 'class' => 'bg-red-100 text-red-800'];
+                return [
+                    'badge' => 'Account Restricted',
+                    'class' => 'bg-gradient-to-r from-red-50 to-rose-50 text-red-800 border border-red-300 shadow-sm',
+                    'icon' => 'fa-circle-exclamation',
+                    'iconClass' => 'text-red-600',
+                    'dotClass' => 'bg-red-500'
+                ];
                 
             case self::STATUS_VERIFICATION_FAILED:
-                return ['badge' => '✗ Error', 'class' => 'bg-red-100 text-red-800'];
+                return [
+                    'badge' => 'Status Unknown',
+                    'class' => 'bg-gradient-to-r from-gray-50 to-slate-50 text-gray-800 border border-gray-300 shadow-sm',
+                    'icon' => 'fa-circle-question',
+                    'iconClass' => 'text-gray-600',
+                    'dotClass' => 'bg-gray-400'
+                ];
                 
             case self::STATUS_NOT_CONNECTED:
             default:
-                return ['badge' => 'Not Connected', 'class' => 'bg-gray-100 text-gray-800'];
+                return [
+                    'badge' => 'Not Connected',
+                    'class' => 'bg-gradient-to-r from-gray-50 to-slate-50 text-gray-800 border border-gray-300 shadow-sm',
+                    'icon' => 'fa-circle-question',
+                    'iconClass' => 'text-gray-600',
+                    'dotClass' => 'bg-gray-400'
+                ];
+        }
+    }
+
+    /**
+     * Get detailed account verification status
+     * 
+     * Returns information about what stage of verification the account is in:
+     * - 'active': Fully verified, ready to receive payments
+     * - 'submission_required': User hasn't submitted required info yet, show "Complete Setup" button
+     * - 'under_review': User submitted all info, Stripe is verifying (don't show button, just waiting)
+     * - 'restricted': Account has restrictions preventing payouts
+     * - 'error': Unable to check status
+     * 
+     * @param string $stripeConnectId The Stripe Connect Account ID
+     * 
+     * @return array Status info with keys:
+     *   - 'status': One of the values above
+     *   - 'requirements': Array of requirements from Stripe
+     *   - 'currently_due': Fields still needed from user
+     *   - 'eventually_due': Fields needed for future capabilities
+     *   - 'pending_verification': Fields user submitted, under review
+     */
+    public function getDetailedAccountStatus($stripeConnectId)
+    {
+        try {
+            // Validate input
+            if (empty($stripeConnectId)) {
+                if ($this->logger) {
+                    $this->logger->error('getDetailedAccountStatus called with empty account ID', Logger::CATEGORY_STRIPE);
+                }
+                return [
+                    'status' => 'error',
+                    'requirements' => null,
+                    'currently_due' => [],
+                    'eventually_due' => [],
+                    'pending_verification' => [],
+                ];
+            }
+
+            if (!preg_match('/^acct_/', $stripeConnectId)) {
+                if ($this->logger) {
+                    $this->logger->error('getDetailedAccountStatus called with invalid account ID format', Logger::CATEGORY_STRIPE);
+                }
+                return [
+                    'status' => 'error',
+                    'requirements' => null,
+                    'currently_due' => [],
+                    'eventually_due' => [],
+                    'pending_verification' => [],
+                ];
+            }
+
+            // Set API key
+            \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
+
+            // Retrieve account from Stripe
+            $account = \Stripe\Account::retrieve($stripeConnectId);
+
+            // Extract requirement details
+            $chargesEnabled = $account->charges_enabled ?? false;
+            $payoutsEnabled = $account->payouts_enabled ?? false;
+            $requirements = $account->requirements ?? null;
+            
+            $currentlyDue = $requirements->currently_due ?? [];
+            $eventuallyDue = $requirements->eventually_due ?? [];
+            $pendingVerification = $requirements->pending_verification ?? [];
+
+            // Log detailed status
+            if ($this->logger) {
+                $this->logger->info(
+                    'Detailed account status checked',
+                    Logger::CATEGORY_STRIPE,
+                    [
+                        'stripe_account_id' => $stripeConnectId,
+                        'charges_enabled' => $chargesEnabled,
+                        'payouts_enabled' => $payoutsEnabled,
+                        'currently_due_count' => count($currentlyDue),
+                        'pending_verification_count' => count($pendingVerification),
+                    ]
+                );
+            }
+
+            // Determine detailed status
+            // Log for debugging
+            if ($this->logger) {
+                $this->logger->info(
+                    'Account status check',
+                    Logger::CATEGORY_STRIPE,
+                    [
+                        'stripe_connect_id' => $stripeConnectId,
+                        'charges_enabled' => $chargesEnabled,
+                        'payouts_enabled' => $payoutsEnabled,
+                        'currently_due_count' => count($currentlyDue),
+                        'currently_due' => $currentlyDue,
+                        'pending_verification_count' => count($pendingVerification),
+                        'pending_verification' => $pendingVerification,
+                    ]
+                );
+            }
+
+            // Active: Both capabilities enabled and no requirements
+            if ($chargesEnabled && $payoutsEnabled && empty($currentlyDue) && empty($pendingVerification)) {
+                return [
+                    'status' => 'active',
+                    'requirements' => $requirements,
+                    'currently_due' => $currentlyDue,
+                    'eventually_due' => $eventuallyDue,
+                    'pending_verification' => $pendingVerification,
+                ];
+            }
+
+            // Under Review: User has submitted data (pending_verification non-empty), regardless of currently_due
+            // This is the KEY: If there are pending fields, user already submitted and Stripe is reviewing
+            if (!empty($pendingVerification)) {
+                return [
+                    'status' => 'under_review',
+                    'requirements' => $requirements,
+                    'currently_due' => $currentlyDue,
+                    'eventually_due' => $eventuallyDue,
+                    'pending_verification' => $pendingVerification,
+                ];
+            }
+
+            // Submission Required: User still needs to submit information (has currently_due, no pending_verification)
+            if (!empty($currentlyDue)) {
+                return [
+                    'status' => 'submission_required',
+                    'requirements' => $requirements,
+                    'currently_due' => $currentlyDue,
+                    'eventually_due' => $eventuallyDue,
+                    'pending_verification' => $pendingVerification,
+                ];
+            }
+
+            // Restricted: Account exists but payouts disabled
+            if (!$payoutsEnabled && $chargesEnabled) {
+                return [
+                    'status' => 'restricted',
+                    'requirements' => $requirements,
+                    'currently_due' => $currentlyDue,
+                    'eventually_due' => $eventuallyDue,
+                    'pending_verification' => $pendingVerification,
+                ];
+            }
+
+            // Default to pending if we can't determine
+            return [
+                'status' => 'pending',
+                'requirements' => $requirements,
+                'currently_due' => $currentlyDue,
+                'eventually_due' => $eventuallyDue,
+                'pending_verification' => $pendingVerification,
+            ];
+
+        } catch (\Stripe\Exception\InvalidRequestException $e) {
+            // Account not found
+            if ($this->logger) {
+                $this->logger->error(
+                    'Account not found: ' . $e->getMessage(),
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_account_id' => $stripeConnectId]
+                );
+            }
+            return [
+                'status' => 'error',
+                'requirements' => null,
+                'currently_due' => [],
+                'eventually_due' => [],
+                'pending_verification' => [],
+            ];
+
+        } catch (\Stripe\Exception\ApiErrorException $e) {
+            // Other Stripe API errors
+            if ($this->logger) {
+                $this->logger->error(
+                    'Stripe API error checking detailed account status: ' . $e->getMessage(),
+                    Logger::CATEGORY_STRIPE,
+                    [
+                        'stripe_account_id' => $stripeConnectId,
+                        'error_code' => $e->getStripeCode(),
+                    ]
+                );
+            }
+            return [
+                'status' => 'error',
+                'requirements' => null,
+                'currently_due' => [],
+                'eventually_due' => [],
+                'pending_verification' => [],
+            ];
+        }
+    }
+
+    /**
+     * Get simplified account status for Account Link flow
+     * 
+     * Returns one of: 'active', 'pending', 'restricted', 'error'
+     * 
+     * This method is optimized for the Account Link onboarding flow
+     * where we need a quick status check without full verification details.
+     * 
+     * @param string $stripeConnectId The Stripe Connect Account ID
+     * 
+     * @return string One of: 'active', 'pending', 'restricted', 'error'
+     */
+    public function getAccountStatus($stripeConnectId)
+    {
+        try {
+            // Validate input
+            if (empty($stripeConnectId)) {
+                if ($this->logger) {
+                    $this->logger->error('getAccountStatus called with empty account ID', Logger::CATEGORY_STRIPE);
+                }
+                return 'error';
+            }
+
+            if (!preg_match('/^acct_/', $stripeConnectId)) {
+                if ($this->logger) {
+                    $this->logger->error('getAccountStatus called with invalid account ID format', Logger::CATEGORY_STRIPE);
+                }
+                return 'error';
+            }
+
+            // Set API key
+            \Stripe\Stripe::setApiKey(STRIPE_SECRET_KEY);
+
+            // Retrieve account from Stripe
+            $account = \Stripe\Account::retrieve($stripeConnectId);
+
+            // Extract capability flags
+            $chargesEnabled = $account->charges_enabled ?? false;
+            $payoutsEnabled = $account->payouts_enabled ?? false;
+
+            // Log status check
+            if ($this->logger) {
+                $this->logger->info(
+                    'Account status checked',
+                    Logger::CATEGORY_STRIPE,
+                    [
+                        'stripe_account_id' => $stripeConnectId,
+                        'charges_enabled' => $chargesEnabled,
+                        'payouts_enabled' => $payoutsEnabled,
+                    ]
+                );
+            }
+
+            // Determine status based on capabilities
+            // Active: Both charges and payouts enabled
+            if ($chargesEnabled && $payoutsEnabled) {
+                return 'active';
+            }
+
+            // Restricted: Account exists but payouts disabled
+            if (!$payoutsEnabled && $chargesEnabled) {
+                return 'restricted';
+            }
+
+            // Pending: Everything else (needs verification)
+            return 'pending';
+
+        } catch (\Stripe\Exception\InvalidRequestException $e) {
+            // Account not found
+            if ($this->logger) {
+                $this->logger->error(
+                    'Account not found: ' . $e->getMessage(),
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_account_id' => $stripeConnectId]
+                );
+            }
+            return 'error';
+
+        } catch (\Stripe\Exception\ApiErrorException $e) {
+            // Other Stripe API errors
+            if ($this->logger) {
+                $this->logger->error(
+                    'Stripe API error checking account status: ' . $e->getMessage(),
+                    Logger::CATEGORY_STRIPE,
+                    [
+                        'stripe_account_id' => $stripeConnectId,
+                        'error_code' => $e->getStripeCode(),
+                    ]
+                );
+            }
+            return 'error';
+
+        } catch (Exception $e) {
+            // Generic exception
+            if ($this->logger) {
+                $this->logger->error(
+                    'Unexpected error checking account status: ' . $e->getMessage(),
+                    Logger::CATEGORY_STRIPE,
+                    ['stripe_account_id' => $stripeConnectId]
+                );
+            }
+            return 'error';
         }
     }
 }

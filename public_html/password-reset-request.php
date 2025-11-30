@@ -6,11 +6,11 @@
 
 session_start();
 
-require_once 'config/database.php';
-require_once 'includes/auth.php';
-require_once 'includes/utils.php';
-require_once 'includes/Logger.php';
-require_once 'includes/EmailService.php';
+require_once '../config/database.php';
+require_once '../includes/auth.php';
+require_once '../includes/utils.php';
+require_once '../includes/Logger.php';
+require_once '../includes/EmailService.php';
 
 // Redirect if already logged in
 if (isLoggedIn()) {

@@ -4,9 +4,9 @@
  * Stripe subscription integration
  */
 
-require_once 'config/database.php';
-require_once 'includes/auth.php';
-require_once 'includes/utils.php';
+require_once '../config/database.php';
+require_once '../includes/auth.php';
+require_once '../includes/utils.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);
@@ -218,7 +218,7 @@ $csrfToken = generateCSRFToken();
                         Current Plan
                     </button>
                 <?php else: ?>
-                    <form method="POST" onsubmit="return confirm('Are you sure you want to cancel your Pro membership? You will be downgraded to the Free plan.');" class="w-full">
+                    <form method="POST" onsubmit="return confirm('⚠️ IMPORTANT: Downgrading to Free means:\n\n• You can only accept payment for 1 retainer\n• Any unpaid retainers will NOT be payable\n• Attorneys will see an access denied message\n• You\'ll need to upgrade again or delete unpaid agreements\n\nContinue with downgrade?');" class="w-full">
                         <input type="hidden" name="csrf_token" value="<?php echo $csrfToken; ?>">
                         <input type="hidden" name="downgrade" value="1">
                         <button type="submit" class="w-full py-3 px-6 bg-gray-200 text-gray-700 font-medium rounded-lg hover:bg-gray-300 transition-all">

@@ -4,10 +4,10 @@
  * View all paid retainers and payout status
  */
 
-require_once 'config/database.php';
-require_once 'includes/auth.php';
-require_once 'includes/utils.php';
-require_once 'includes/StripeConnectVerifier.php';
+require_once '../config/database.php';
+require_once '../includes/auth.php';
+require_once '../includes/utils.php';
+require_once '../includes/StripeConnectVerifier.php';
 
 requireLogin();
 $user = getCurrentUser($pdo);

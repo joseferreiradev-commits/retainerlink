@@ -10,14 +10,14 @@ if (ob_get_level()) {
 }
 ob_start();
 
-require_once 'config/database.php';
-require_once 'includes/utils.php';
-require_once 'includes/auth.php';
-require_once 'includes/Logger.php';
-require_once 'includes/EmailService.php';
-require_once 'includes/PDFIntegrityChecker.php';
-require_once 'includes/StripeConnectVerifier.php';
-require_once 'includes/RateLimiter.php';
+require_once '../config/database.php';
+require_once '../includes/utils.php';
+require_once '../includes/auth.php';
+require_once '../includes/Logger.php';
+require_once '../includes/EmailService.php';
+require_once '../includes/PDFIntegrityChecker.php';
+require_once '../includes/StripeConnectVerifier.php';
+require_once '../includes/RateLimiter.php';
 
 // Clear any buffered output that might have been added
 ob_end_clean();
@@ -110,7 +110,6 @@ try {
     $userTier = $stmt->fetch();
     $isFreeUser = ($userTier['membership_tier'] === 'free');
     $expertStripeConnectId = $userTier['stripe_connect_id'];
-    $expertStripeStatus = $userTier['stripe_connect_status'] ?? 'not_connected';
     
     // CRITICAL: Expert MUST have connected their Stripe Connect account
     // Otherwise the payment cannot be routed to them
@@ -122,18 +121,40 @@ try {
         ]));
     }
     
-    // Check if expert's Stripe account is in active state (charges enabled)
-    if ($expertStripeStatus !== 'connected') {
+    // Check expert's actual Stripe account status via Account Link flow
+    $verifier = new StripeConnectVerifier();
+    
+    try {
+        $expertAccountStatus = $verifier->getAccountStatus($expertStripeConnectId);
+    } catch (Exception $e) {
+        // Log the error but don't expose API details to user
+        $logger->error('Failed to check expert account status during payment', 'stripe_status_check_error', [
+            'retainer_id' => $retainer['id'],
+            'expert_id' => $retainer['user_id'],
+            'stripe_connect_id' => $expertStripeConnectId,
+            'error_message' => $e->getMessage()
+        ]);
+        
+        // Err on side of caution - block payment if we can't verify
+        http_response_code(503);
+        exit(json_encode([
+            'error' => 'We\'re unable to verify the expert\'s payment account at this moment. Please try again in a few minutes.',
+            'shouldRetry' => true
+        ]));
+    }
+    
+    // Only allow payment if expert's account is fully active
+    if ($expertAccountStatus !== 'active') {
         http_response_code(403);
         exit(json_encode([
-            'error' => 'The legal professional\'s Stripe account is not yet ready to receive payments. Status: ' . ucfirst(str_replace('_', ' ', $expertStripeStatus)) . '. Please try again later.',
-            'accountStatus' => $expertStripeStatus,
+            'error' => 'The legal professional\'s Stripe account is not yet ready to receive payments. Status: ' . ucfirst(str_replace('_', ' ', $expertAccountStatus)) . '. Please try again later.',
+            'accountStatus' => $expertAccountStatus,
             'requiresExpertVerification' => true
         ]));
     }
 
     // Load Stripe SDK
-    require_once 'includes/fpdf_helper.php';
+    require_once '../includes/fpdf_helper.php';
     
     $emailService = new EmailService($logger, getenv('SENDGRID_API_KEY'));
     

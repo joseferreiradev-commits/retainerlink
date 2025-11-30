@@ -4,21 +4,21 @@
  * Admin view for webhook processing, retry queue, and dead letter queue
  */
 
-require_once '../config/database.php';
-require_once '../includes/auth.php';
-require_once '../includes/utils.php';
-require_once '../includes/WebhookHandler.php';
-require_once '../includes/Logger.php';
+require_once '../../config/database.php';
+require_once '../../includes/auth.php';
+require_once '../../includes/utils.php';
+require_once '../../includes/WebhookHandler.php';
+require_once '../../includes/Logger.php';
 
 requireLogin();
 
 // Only admin can view
-$currentUser = getCurrentUser();
-if ($currentUser['role'] !== 'admin') {
+$currentUser = getCurrentUser($pdo);
+if (!$currentUser['is_admin']) {
     die('Access denied');
 }
 
-$logger = new Logger();
+$logger = new Logger($pdo);
 $webhookHandler = new WebhookHandler($pdo, $logger);
 
 // Get statistics
@@ -104,7 +104,7 @@ $deadLetterQueue = $dlqStmt->fetchAll(PDO::FETCH_ASSOC);
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6">
             <div class="flex items-center justify-between">
                 <h1 class="text-3xl font-bold text-gray-900">Webhook Monitoring</h1>
-                <a href="../dashboard.php" class="text-blue-600 hover:text-blue-700">← Back to Dashboard</a>
+                <a href="dashboard.php" class="text-blue-600 hover:text-blue-700">← Back to Dashboard</a>
             </div>
         </div>
     </header>

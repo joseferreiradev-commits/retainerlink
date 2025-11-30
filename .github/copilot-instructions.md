@@ -62,6 +62,34 @@ RetainerLink now uses **TCPDF for merging**, not plain FPDF.
 - `process_payment.php` - Stripe charge & PDF signing
 - `includes/auth.php` - User tier checking (free vs Pro)
 
+### 4. **Stripe Account Link Onboarding** (NEW - v1.0+)
+
+RetainerLink has migrated from Express Accounts (OAuth) to **Stripe Account Links** for better UX.
+
+**Expert Setup Flow**:
+1. Expert views dashboard → sees "⏳ Setup Required" if account pending
+2. Expert clicks "Complete Your Stripe Setup" → redirected to Stripe Account Link
+3. Expert completes onboarding on Stripe (5-15 minutes) → returns to callback
+4. Dashboard shows "✅ Account Active" when verification complete
+
+**Status Tracking**:
+- `getAccountStatus()` - Checks real Stripe account status (active/pending/restricted/error)
+- Four states: **active** (ready), **pending** (needs verification), **restricted** (flagged), **error** (check failed)
+- Status checked before payment - attorneys cannot pay until expert account is **active**
+
+**Key Files**:
+- `includes/StripeAccountLinkManager.php` - Creates Account Links, manages onboarding flow
+- `includes/StripeConnectVerifier.php` - Checks account status via `getAccountStatus()` method
+- `public_html/stripe-setup-callback.php` - Handles returns from Stripe with status update
+- `public_html/dashboard.php` - Shows status badge and setup button
+- `public_html/pay.php` - Blocks payment if expert not active
+- `public_html/process_payment.php` - Verifies status before charging attorney
+
+**OAuth Code Status**:
+- `public_html/connect-stripe.php` - **REMOVED** (Legacy Express Account OAuth flow deleted post-v1.0)
+- Code has been fully removed as all experts have migrated to Account Links
+- For reference on how Account Links work, see the Account Link setup flow above
+
 ---
 
 ## 📋 Key Code Conventions

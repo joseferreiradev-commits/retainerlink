@@ -4,14 +4,14 @@
  * View retainers, payments, users, and analytics
  */
 
-require_once '../config/database.php';
-require_once '../includes/auth.php';
-require_once '../includes/utils.php';
-require_once '../includes/Logger.php';
+require_once '../../config/database.php';
+require_once '../../includes/auth.php';
+require_once '../../includes/utils.php';
+require_once '../../includes/Logger.php';
 
 // Require admin role
 $user = getCurrentUser($pdo);
-if (!$user || $user['role'] !== 'admin') {
+if (!$user || !$user['is_admin']) {
     header('Location: ../index.php');
     exit;
 }

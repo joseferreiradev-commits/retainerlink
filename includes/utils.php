@@ -59,8 +59,8 @@ function verifyCSRFToken($token) {
 function logError($message, $context = []) {
     try {
         if (class_exists('Logger')) {
-            $logger = new Logger();
-            $logger->error($message, $context, Logger::CATEGORY_GENERAL);
+            $logger = new Logger($GLOBALS['pdo']);
+            $logger->error($message, Logger::CATEGORY_GENERAL, $context);
         } else {
             // Fallback to simple file logging if Logger not available
             $logFile = LOGS_PATH . 'error.log';

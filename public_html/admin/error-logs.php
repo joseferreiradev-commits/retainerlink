@@ -6,9 +6,9 @@
 
 session_start();
 
-require_once '../config/database.php';
-require_once '../includes/auth.php';
-require_once '../includes/utils.php';
+require_once '../../config/database.php';
+require_once '../../includes/auth.php';
+require_once '../../includes/utils.php';
 
 // Check admin access
 requireLogin();
@@ -16,9 +16,8 @@ requireLogin();
 $pdo = getPDO();
 $currentUser = getCurrentUser($pdo);
 
-// Only admins or selected staff can view logs
-$adminEmails = ['admin@retainerlink.com', 'support@retainerlink.com'];
-if (!in_array($currentUser['email'], $adminEmails)) {
+// Only admins can view logs
+if (!$currentUser['is_admin']) {
     die('Access Denied');
 }
 
@@ -80,7 +79,7 @@ $msg = getMessage();
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Error Logs - RetainerLink Admin</title>
-    <link rel="stylesheet" href="../assets/css/style.css">
+    <link rel="stylesheet" href="../../assets/css/style.css">
     <style>
         .error-logs-container {
             background: white;
